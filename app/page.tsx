@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Activity, AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpLeft, Bell, BookOpen,
   CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
-  CircleHelp, Clock3, DoorOpen, Download, LayoutDashboard, MapPin, Menu,
+  CircleHelp, Clock3, DoorOpen, Download, LayoutDashboard, LogOut, MapPin, Menu,
   Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X,
 } from "lucide-react";
 import { demoData } from "@/lib/demo-data";
@@ -18,6 +19,8 @@ const hourLabel = (hour: number) => `${String(hour).padStart(2, "0")}:00`;
 type Modal = "session" | "maintenance" | null;
 
 export default function Home() {
+  const router = useRouter();
+  const [authReady, setAuthReady] = useState(false);
   const [data, setData] = useState<ScheduleData>(demoData);
   const [activeView, setActiveView] = useState("overview");
   const [department, setDepartment] = useState("all");
@@ -31,6 +34,14 @@ export default function Home() {
   const [maintenanceDraft, setMaintenanceDraft] = useState({ roomId: "r203", note: "صيانة دورية" });
   const [checked, setChecked] = useState(false);
   const [storage, setStorage] = useState<"demo" | "mongodb">("demo");
+
+  useEffect(() => {
+    if (!sessionStorage.getItem("maw3ed-demo-session")) {
+      router.replace("/login");
+      return;
+    }
+    setAuthReady(true);
+  }, [router]);
 
   useEffect(() => {
     fetch("/api/schedule").then((r) => r.json()).then((remote) => {
@@ -111,12 +122,14 @@ export default function Home() {
     { id: "rooms", label: "القاعات والأماكن", icon: DoorOpen },
   ];
 
+  if (!authReady) return <main className="auth-loading">جارٍ فتح مساحة الجداول…</main>;
+
   return (
     <main className="app-shell" dir="rtl">
       <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
         <div className="brand"><div className="brand-mark"><CalendarDays size={19} strokeWidth={2.3} /></div><span>مَوعد</span><span className="brand-en">MAW3ED</span></div>
         <div className="side-caption">مساحة العمل</div>
-        <button className="workspace" onClick={() => notify("جامعة القاهرة · مساحة المنسقين")}><div className="campus-seal">ج</div><div className="workspace-copy"><strong>جامعة القاهرة</strong><span>مساحة المنسقين</span></div><ChevronDown size={15} /></button>
+        <button className="workspace" onClick={() => notify("كلية حلوان التكنولوجية الدولية · مساحة المنسقين")}><div className="campus-seal">ح</div><div className="workspace-copy"><strong>كلية حلوان التكنولوجية الدولية</strong><span>مساحة منسقي الجداول</span></div><ChevronDown size={15} /></button>
         <div className="side-caption side-label">القائمة الرئيسية</div>
         <nav className="side-nav">
           {navItems.map(({ id, label, icon: Icon, count }) => <button key={id} className={`nav-item ${activeView === id ? "active" : ""}`} onClick={() => { setActiveView(id); setMobileNav(false); }}><Icon size={18} /><span>{label}</span>{count ? <span className="nav-count">{count}</span> : null}</button>)}
@@ -124,7 +137,7 @@ export default function Home() {
         <div className="side-divider" />
         <div className="side-caption">الأقسام المشاركة <span>٧</span></div>
         <div className="department-list">{data.departments.map((item) => <button key={item.id} className="department-row" onClick={() => { setDepartment(department === item.id ? "all" : item.id); setActiveView("schedule"); }}><i style={{ background: item.color }} /><span>{item.name}</span><small>{data.sessions.filter((session) => session.departmentId === item.id).length}</small></button>)}</div>
-        <div className="side-bottom"><button className="help-link" onClick={() => notify("للمساعدة: تواصل مع مسؤول النظام في الكلية.")}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">م</div><div><strong>مها عبدالسلام</strong><span>مديرة الجداول</span></div><button aria-label="إعدادات الحساب" onClick={() => notify("إعدادات الحساب") }><Settings2 size={17}/></button></div></div>
+        <div className="side-bottom"><button className="help-link" onClick={() => notify("للمساعدة: تواصل مع مسؤول النظام في الكلية.")}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">م</div><div><strong>منسق تجريبي</strong><span>حساب عرض تجريبي</span></div><button aria-label="تسجيل الخروج" onClick={() => { sessionStorage.removeItem("maw3ed-demo-session"); router.replace("/login"); }}><LogOut size={16}/></button></div></div>
       </aside>
 
       <section className="main-area">

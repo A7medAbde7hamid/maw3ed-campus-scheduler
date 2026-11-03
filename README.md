@@ -1,6 +1,6 @@
 # مَوعد | Maw3ed Campus Scheduler
 
-A responsive Arabic-first workspace for seven university department coordinators. It provides a shared weekly timetable, room availability and maintenance tracking, conflict checks before a class is added, and a publish gate that blocks schedules with room conflicts.
+A responsive Arabic-first workspace for coordinators at Helwan International Technological College (كلية حلوان التكنولوجية الدولية). It provides a shared weekly timetable, room availability and maintenance tracking, conflict checks before a class is added, and a publish gate that blocks schedules with room conflicts.
 
 ## Run locally
 
@@ -10,6 +10,8 @@ npm run dev
 ```
 
 Open `http://localhost:3000`. The app uses its included demo dataset when MongoDB is not configured. The demo sessions are sample data for presentation and should be replaced with verified university schedules before operational use.
+
+The `/login` page includes a demo entry for previews. This is a browser-only demo session, not production authentication. Connect the college's identity provider or provision a secure account system before operational use.
 
 ## MongoDB persistence
 
@@ -32,4 +34,3 @@ Next.js App Router, React, TypeScript, CSS, Node.js route handlers, MongoDB driv
 ## Deploy
 
 Deploy the repository to Vercel. Add `MONGODB_URI` and `MONGODB_DB` to the project environment to share edits across users. Without a database connection, the app remains a demo and edits stay in browser memory until the page reloads.
-
