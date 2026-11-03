@@ -20,7 +20,7 @@ export default function LoginPage() {
     const result = await authClient.signIn.email({ email, password });
     if (result.error) { setMessage("تعذر تسجيل الدخول. راجع البريد وكلمة المرور أو تواصل مع مسؤول النظام."); return; }
     const account = result.data?.user as { campusRole?: string } | undefined;
-    router.replace(account.campusRole === "student" ? "/student" : account.campusRole === "system_admin" ? "/admin/accounts" : "/");
+    router.replace(account?.campusRole === "student" ? "/student" : account?.campusRole === "system_admin" ? "/admin/accounts" : "/");
   }
 
   return <main className="login-page" dir="rtl">

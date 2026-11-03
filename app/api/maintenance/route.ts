@@ -8,8 +8,9 @@ export async function POST(request: Request) {
   const access = await requireRoles("system_admin", "schedule_coordinator");
   if (!access.user) return NextResponse.json({ error: "سجّل الدخول بصلاحية مسؤول النظام أو مسؤول الجدول." }, { status: access.status });
   const { roomId, startDate, endDate, reason } = await request.json().catch(() => ({})) as { roomId?: string; startDate?: string; endDate?: string; reason?: string };
-  const start = new Date(`${startDate}T00:00:00`); const end = new Date(`${endDate}T23:59:59`);
-  if (!roomId || !/^\d{4}-\d{2}-\d{2}$/.test(startDate ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(endDate ?? "") || Number.isNaN(start.valueOf()) || Number.isNaN(end.valueOf()) || end < start || end.getTime() - start.getTime() > 366 * 86400000 || !reason?.trim()) return NextResponse.json({ error: "أدخل القاعة وفترة صيانة صحيحة لا تتجاوز سنة وسببًا واضحًا." }, { status: 400 });
+  const startDateText = startDate ?? ""; const endDateText = endDate ?? "";
+  const start = new Date(`${startDateText}T00:00:00`); const end = new Date(`${endDateText}T23:59:59`);
+  if (!roomId || !/^\d{4}-\d{2}-\d{2}$/.test(startDateText) || !/^\d{4}-\d{2}-\d{2}$/.test(endDateText) || Number.isNaN(start.valueOf()) || Number.isNaN(end.valueOf()) || end < start || end.getTime() - start.getTime() > 366 * 86400000 || !reason?.trim()) return NextResponse.json({ error: "أدخل القاعة وفترة صيانة صحيحة لا تتجاوز سنة وسببًا واضحًا." }, { status: 400 });
   const db = await getDatabase();
   if (!db) return NextResponse.json({ error: "قاعدة بيانات الكلية غير مربوطة بعد." }, { status: 503 });
   const collection = db.collection<ScheduleData>("schedules");
@@ -17,9 +18,9 @@ export async function POST(request: Request) {
   const data = saved ?? { ...demoData };
   const room = data.rooms.find((item) => item.id === roomId);
   if (!room) return NextResponse.json({ error: "القاعة غير موجودة." }, { status: 404 });
-  const record = { id: crypto.randomUUID(), startDate, endDate, reason: reason.trim(), recordedBy: access.user.name };
+  const record = { id: crypto.randomUUID(), startDate: startDateText, endDate: endDateText, reason: reason.trim(), recordedBy: access.user.name };
   const today = new Date().toISOString().slice(0, 10);
-  const updatedRoom = { ...room, state: startDate <= today && endDate >= today ? "maintenance" as const : "available" as const, note: record.reason, maintenance: [...(room.maintenance ?? []), record] };
+  const updatedRoom = { ...room, state: startDateText <= today && endDateText >= today ? "maintenance" as const : "available" as const, note: record.reason, maintenance: [...(room.maintenance ?? []), record] };
   const updated = { ...data, rooms: data.rooms.map((item) => item.id === roomId ? updatedRoom : item) };
   await collection.replaceOne({ _id: "current" } as never, updated as never, { upsert: true });
   const affected = data.sessions.filter((session) => session.roomId === roomId && (() => {

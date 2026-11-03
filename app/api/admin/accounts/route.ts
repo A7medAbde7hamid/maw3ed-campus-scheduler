@@ -39,6 +39,6 @@ export async function POST(request: Request) {
     body: { name: body.name.trim(), email: body.email.trim().toLowerCase(), password: body.password, role: body.campusRole === "system_admin" ? "admin" : "user" },
     headers: await headers(),
   });
-  await db.collection("user").updateOne({ _id: created.user.id }, { $set: { campusRole: body.campusRole, departmentId: body.departmentId, groupId: body.groupId, active: true } });
+  await db.collection("user").updateOne({ email: created.user.email.toLowerCase() }, { $set: { campusRole: body.campusRole, departmentId: body.departmentId, groupId: body.groupId, active: true } });
   return NextResponse.json({ created: true, user: { id: created.user.id, name: created.user.name, email: created.user.email, campusRole: body.campusRole, departmentId: body.departmentId, groupId: body.groupId } }, { status: 201 });
 }

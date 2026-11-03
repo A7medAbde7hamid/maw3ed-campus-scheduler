@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     }
     const userCount = await db.collection("user").countDocuments();
     if (userCount > 0) return NextResponse.json({ error: "تم إعداد مسؤول النظام بالفعل. يضيف المسؤول بقية الحسابات." }, { status: 403 });
-    const locks = db.collection("setupLocks");
+    const locks = db.collection<{ _id: string; createdAt: Date }>("setupLocks");
     try { await locks.insertOne({ _id: "initial-admin", createdAt: new Date() }); }
     catch { return NextResponse.json({ error: "إعداد مسؤول النظام جارٍ بالفعل أو اكتمل." }, { status: 409 }); }
     const input = await request.json().catch(() => null);
