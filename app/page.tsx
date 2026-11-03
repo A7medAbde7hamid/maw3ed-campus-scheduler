@@ -11,6 +11,7 @@ import {
 import { demoData } from "@/lib/demo-data";
 import { findConflicts } from "@/lib/conflicts";
 import type { Department, Room, ScheduleData, Session } from "@/lib/types";
+import { authClient } from "@/lib/auth-client";
 
 const weekdays = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
 const hours = [9, 10, 11, 12, 13, 14];
@@ -20,6 +21,7 @@ type Modal = "session" | "maintenance" | null;
 
 export default function Home() {
   const router = useRouter();
+  const { data: authSession, isPending: authPending } = authClient.useSession();
   const [authReady, setAuthReady] = useState(false);
   const [data, setData] = useState<ScheduleData>(demoData);
   const [activeView, setActiveView] = useState("overview");
@@ -30,27 +32,32 @@ export default function Home() {
   const [mobileNav, setMobileNav] = useState(false);
   const [search, setSearch] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
-  const [draft, setDraft] = useState({ title: "", course: "", departmentId: "cs", roomId: "r101", day: 0, start: 9, end: 11, type: "محاضرة" as Session["type"] });
-  const [maintenanceDraft, setMaintenanceDraft] = useState({ roomId: "r203", note: "صيانة دورية" });
+  const [draft, setDraft] = useState({ title: "", course: "", departmentId: "ai", roomId: "A01", day: 0, start: 9, end: 11, type: "محاضرة" as Session["type"], groupId: "ai-y1-s1" });
+  const [maintenanceDraft, setMaintenanceDraft] = useState({ roomId: "A01", startDate: "2026-11-09", endDate: "2026-11-10", reason: "" });
   const [checked, setChecked] = useState(false);
   const [storage, setStorage] = useState<"demo" | "mongodb">("demo");
 
-  useEffect(() => {
-    if (!sessionStorage.getItem("maw3ed-demo-session")) {
-      router.replace("/login");
-      return;
-    }
-    setAuthReady(true);
-  }, [router]);
+  const currentUser = authSession?.user as { name:string; campusRole?: string; departmentId?: string; groupId?: string } | undefined;
 
   useEffect(() => {
+    if (authPending) return;
+    if (!authSession) { router.replace("/login"); return; }
+    if (currentUser?.campusRole === "student") { router.replace("/student"); return; }
+    if (currentUser?.campusRole === "system_admin") { router.replace("/admin/accounts"); return; }
+    if (currentUser?.campusRole === "department_head") { router.replace("/approvals"); return; }
+    if (currentUser?.departmentId) { setDepartment(currentUser.departmentId); setDraft((current) => ({ ...current, departmentId: currentUser.departmentId!, groupId: demoData.groups.find((group) => group.departmentId === currentUser.departmentId)?.id ?? current.groupId })); }
+    setAuthReady(true);
+  }, [authPending, authSession, currentUser?.campusRole, currentUser?.departmentId, router]);
+
+  useEffect(() => {
+    if (!authSession || !authReady) return;
     fetch("/api/schedule").then((r) => r.json()).then((remote) => {
       if (remote?.departments && remote?.rooms && remote?.sessions) {
-        setData({ departments: remote.departments, rooms: remote.rooms, sessions: remote.sessions, published: remote.published ?? false, semester: remote.semester ?? demoData.semester });
+        setData({ departments: remote.departments, rooms: remote.rooms, sessions: remote.sessions, groups: remote.groups ?? demoData.groups, published: remote.published ?? false, semester: remote.semester ?? demoData.semester });
         setStorage(String(remote.storage).startsWith("mongodb") ? "mongodb" : "demo");
       }
     }).catch(() => undefined);
-  }, []);
+  }, [authSession, authReady]);
 
   const rooms = data.rooms;
   const filteredSessions = useMemo(() => data.sessions.filter((item) => (department === "all" || item.departmentId === department) && item.day === day), [data.sessions, day, department]);
@@ -68,12 +75,12 @@ export default function Home() {
   }
 
   async function save(next: ScheduleData) {
-    setData(next);
-    if (storage === "mongodb") {
-      try {
-        await fetch("/api/schedule", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) });
-      } catch { notify("لم نتمكن من حفظ التغييرات في قاعدة البيانات."); }
-    }
+    try {
+      const response = await fetch("/api/schedule", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) });
+      const result = await response.json();
+      if (!response.ok) { notify(result.error ?? "تعذر الحفظ في قاعدة البيانات."); return false; }
+      setData(next); setStorage("mongodb"); return true;
+    } catch { notify("لم نتمكن من الاتصال بقاعدة البيانات."); return false; }
   }
 
   function checkDraft() {
@@ -87,14 +94,15 @@ export default function Home() {
 
   async function addSession(event: React.FormEvent) {
     event.preventDefault();
-    const candidate: Session = { ...draft, id: `s${Date.now()}`, instructor: "منسق القسم", day: Number(draft.day), start: Number(draft.start), end: Number(draft.end) };
+    const candidate: Session = { ...draft, id: `s${Date.now()}`, instructor: currentUser?.name ?? "مسؤول الجدول", day: Number(draft.day), start: Number(draft.start), end: Number(draft.end), status: "draft" };
     const issues = findConflicts(candidate, data.sessions, rooms);
     if (!draft.title || !draft.course || candidate.end <= candidate.start || issues.length) {
       setChecked(true);
       if (issues.length) notify("لا يمكن الإضافة. راجع تعارض المكان أو حالة الصيانة.");
       return;
     }
-    await save({ ...data, sessions: [...data.sessions, candidate], published: false });
+    const saved = await save({ ...data, sessions: [...data.sessions, candidate], published: false });
+    if (!saved) return;
     setModal(null);
     setChecked(false);
     notify("أُضيفت المحاضرة إلى مسودة الجدول.");
@@ -103,16 +111,24 @@ export default function Home() {
   async function setMaintenance(event: React.FormEvent) {
     event.preventDefault();
     const selected = rooms.find((room) => room.id === maintenanceDraft.roomId);
-    if (!selected) return;
-    await save({ ...data, rooms: rooms.map((room) => room.id === selected.id ? { ...room, state: room.state === "maintenance" ? "available" : "maintenance", note: maintenanceDraft.note } : room), published: false });
+    if (!selected || !maintenanceDraft.reason.trim()) { notify("اكتب سبب الصيانة وحدد التاريخين."); return; }
+    const response = await fetch("/api/maintenance", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(maintenanceDraft) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) { notify(result.error ?? "تعذر حفظ الصيانة."); return; }
+    setData((current) => ({ ...current, rooms: current.rooms.map((room) => room.id === selected.id ? { ...room, state: maintenanceDraft.startDate <= new Date().toISOString().slice(0,10) && maintenanceDraft.endDate >= new Date().toISOString().slice(0,10) ? "maintenance" : "available", note: maintenanceDraft.reason, maintenance: [...(room.maintenance ?? []), result.maintenance] } : room) }));
     setModal(null);
-    notify(selected.state === "maintenance" ? "أُعيدت القاعة إلى الأماكن المتاحة." : "تم تسجيل القاعة كغير متاحة.");
+    notify(result.affected?.length ? `تأثير الصيانة: ${result.affected.length} موعدًا مسجلًا على القاعة خلال الفترة.` : "تم تسجيل فترة الصيانة.");
   }
 
   async function publish() {
-    if (totalConflicts > 0) { notify(`تعذر النشر: أصلح ${totalConflicts} تعارضات أولًا.`); setActiveView("conflicts"); return; }
-    await save({ ...data, published: true });
-    notify("نُشر الجدول. الأقسام السبعة على نسخة موحدة.");
+    const ids = data.sessions.filter((item) => item.departmentId === currentUser?.departmentId && item.status === "draft").map((item) => item.id);
+    if (!ids.length) { notify("لا توجد مسودات لإرسالها للمراجعة."); return; }
+    if (totalConflicts > 0) { notify(`تعذر الإرسال: أصلح ${totalConflicts} تعارضات أولًا.`); setActiveView("conflicts"); return; }
+    const response = await fetch("/api/schedule", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", sessionIds: ids }) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) { notify(result.error ?? "تعذر إرسال الجدول للمراجعة."); return; }
+    setData((current) => ({ ...current, sessions: current.sessions.map((item) => ids.includes(item.id) ? { ...item, status: "submitted" } : item) }));
+    notify("أُرسل جدول القسم إلى رئيس القسم للاعتماد.");
   }
 
   const navItems = [
@@ -137,14 +153,14 @@ export default function Home() {
         <div className="side-divider" />
         <div className="side-caption">الأقسام المشاركة <span>٧</span></div>
         <div className="department-list">{data.departments.map((item) => <button key={item.id} className="department-row" onClick={() => { setDepartment(department === item.id ? "all" : item.id); setActiveView("schedule"); }}><i style={{ background: item.color }} /><span>{item.name}</span><small>{data.sessions.filter((session) => session.departmentId === item.id).length}</small></button>)}</div>
-        <div className="side-bottom"><button className="help-link" onClick={() => notify("للمساعدة: تواصل مع مسؤول النظام في الكلية.")}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">م</div><div><strong>منسق تجريبي</strong><span>حساب عرض تجريبي</span></div><button aria-label="تسجيل الخروج" onClick={() => { sessionStorage.removeItem("maw3ed-demo-session"); router.replace("/login"); }}><LogOut size={16}/></button></div></div>
+        <div className="side-bottom"><button className="help-link" onClick={() => notify("للمساعدة: تواصل مع مسؤول النظام في الكلية.")}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">م</div><div><strong>{currentUser?.name ?? "مستخدم الكلية"}</strong><span>{currentUser?.campusRole === "schedule_coordinator" ? "مسؤول جدول" : "مستخدم الكلية"}</span></div><button aria-label="تسجيل الخروج" onClick={() => { authClient.signOut().then(() => router.replace("/login")); }}><LogOut size={16}/></button></div></div>
       </aside>
 
       <section className="main-area">
         <header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileNav(!mobileNav)} aria-label="القائمة"><Menu size={20}/></button><div className="crumb"><span>إدارة الجداول</span><ChevronLeft size={14}/><strong>{navItems.find((item) => item.id === activeView)?.label ?? "نظرة عامة"}</strong></div><div className="top-actions"><div className="semester-picker"><span className="semester-dot"/>{data.semester}<ChevronDown size={15}/></div><button className="icon-button notification-button" aria-label="الإشعارات" onClick={() => notify("لا توجد إشعارات جديدة.")}><Bell size={18}/><i/></button><div className="top-avatar">م</div></div></header>
 
         <div className="page-content">
-          <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> الأحد، ٨ نوفمبر ٢٠٢٦ <span className="eyebrow-sep">/</span> الفصل الدراسي الأول</div><h1>{activeView === "overview" ? "كل الجداول، في مكان واحد." : activeView === "schedule" ? "الجداول الدراسية" : activeView === "conflicts" ? "مركز التعارضات" : activeView === "rooms" ? "القاعات والأماكن" : "نظرة عامة"}</h1><p>{activeView === "overview" ? "تابعي توزيع القاعات واعتمدي الجداول بثقة، قبل ما تبدأ المحاضرات." : "نسخة موحدة يتابعها منسقو الأقسام السبعة."}</p></div><div className="heading-actions"><button className="button button-secondary" onClick={() => { const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "maw3ed-schedule.json"; link.click(); URL.revokeObjectURL(link.href); }}><Download size={16}/> تصدير الجدول</button><button className="button button-secondary" onClick={publish}><Check size={16}/> نشر الجدول</button><button className="button button-primary" onClick={() => { setChecked(false); setModal("session"); }}><Plus size={17}/> إضافة موعد</button></div></div>
+          <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> الأحد، ٨ نوفمبر ٢٠٢٦ <span className="eyebrow-sep">/</span> الفصل الدراسي الأول</div><h1>{activeView === "overview" ? "كل الجداول، في مكان واحد." : activeView === "schedule" ? "الجداول الدراسية" : activeView === "conflicts" ? "مركز التعارضات" : activeView === "rooms" ? "القاعات والأماكن" : "نظرة عامة"}</h1><p>{activeView === "overview" ? "تابعي توزيع القاعات واعتمدي الجداول بثقة، قبل ما تبدأ المحاضرات." : "نسخة موحدة يتابعها منسقو الأقسام السبعة."}</p></div><div className="heading-actions"><button className="button button-secondary" onClick={() => { const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }); const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = "maw3ed-schedule.json"; link.click(); URL.revokeObjectURL(link.href); }}><Download size={16}/> تصدير الجدول</button><button className="button button-secondary" onClick={publish}><Check size={16}/> إرسال للاعتماد</button><button className="button button-primary" onClick={() => { setChecked(false); setModal("session"); }}><Plus size={17}/> إضافة موعد</button></div></div>
 
           {activeView === "overview" && <>
             <div className="summary-grid">
@@ -162,18 +178,18 @@ export default function Home() {
             <section className="panel departments-panel"><div className="panel-header compact"><div><div className="panel-overline">نشاط الأقسام</div><h2>ملخص المشاركة</h2></div><button className="view-all" onClick={()=>setActiveView("schedule")}>كل الجداول <ArrowLeft size={14}/></button></div><div className="department-metrics">{data.departments.map((item)=>{const count=data.sessions.filter((s)=>s.departmentId===item.id).length;return <button className="department-metric" key={item.id} onClick={()=>{setDepartment(item.id);setActiveView("schedule")}}><span className="dept-initial" style={{color:item.color,background:`${item.color}18`}}>{item.short.slice(0,1)}</span><span className="dept-detail"><strong>{item.name}</strong><small>{count} مواعيد مسجلة</small></span><span className="dept-bar"><i style={{width:`${Math.max(count*12,12)}%`,background:item.color}}/></span><span className="dept-total">{count}</span><ChevronLeft size={15}/></button>})}</div></section>
           </>}
 
-          {activeView === "schedule" && <section className="panel full-panel"><div className="panel-header"><div><div className="panel-overline">عرض موحد</div><h2>{department==="all"?"كل جداول الأقسام":data.departments.find((d)=>d.id===department)?.name}</h2></div><div className="panel-tools"><label className="search-box"><Search size={15}/><input value={search} onChange={(e)=>setSearch(e.target.value)} placeholder="ابحث عن محاضرة أو قاعة"/></label><button className="filter-button" onClick={()=>setDepartment("all")}><SlidersHorizontal size={15}/> {department==="all"?"كل الأقسام":"إظهار الكل"}</button></div></div><div className="schedule-table-wrap"><table className="schedule-table"><thead><tr><th>الموعد</th><th>المقرر</th><th>القسم</th><th>النوع</th><th>القاعة</th><th>المحاضر</th></tr></thead><tbody>{data.sessions.filter((s)=>(department==="all"||s.departmentId===department)&&`${s.title} ${s.course} ${rooms.find((r)=>r.id===s.roomId)?.name}`.toLowerCase().includes(search.toLowerCase())).map((s)=><tr key={s.id}><td><strong>{weekdays[s.day]}</strong><small>{hourLabel(s.start)} – {hourLabel(s.end)}</small></td><td><strong>{s.title}</strong><small>{s.course}</small></td><td><span className="dept-table"><i style={{background:data.departments.find((d)=>d.id===s.departmentId)?.color}}/>{data.departments.find((d)=>d.id===s.departmentId)?.name}</span></td><td>{s.type}</td><td><span className="room-table"><MapPin size={14}/>{rooms.find((r)=>r.id===s.roomId)?.name}</span></td><td>{s.instructor}</td></tr>)}</tbody></table></div></section>}
+          {activeView === "schedule" && <section className="panel full-panel"><div className="panel-header"><div><div className="panel-overline">عرض موحد</div><h2>{department==="all"?"كل جداول الأقسام":data.departments.find((d)=>d.id===department)?.name}</h2></div><div className="panel-tools"><label className="search-box"><Search size={15}/><input value={search} onChange={(e)=>setSearch(e.target.value)} placeholder="ابحث عن محاضرة أو قاعة"/></label><button className="filter-button" onClick={()=>setDepartment("all")}><SlidersHorizontal size={15}/> {department==="all"?"كل الأقسام":"إظهار الكل"}</button></div></div><div className="schedule-table-wrap"><table className="schedule-table"><thead><tr><th>الموعد</th><th>المقرر</th><th>القسم</th><th>النوع</th><th>القاعة</th><th>المحاضر</th><th>حالة الاعتماد</th></tr></thead><tbody>{data.sessions.filter((s)=>(department==="all"||s.departmentId===department)&&`${s.title} ${s.course} ${rooms.find((r)=>r.id===s.roomId)?.name}`.toLowerCase().includes(search.toLowerCase())).map((s)=><tr key={s.id}><td><strong>{weekdays[s.day]}</strong><small>{hourLabel(s.start)} – {hourLabel(s.end)}</small></td><td><strong>{s.title}</strong><small>{s.course}</small></td><td><span className="dept-table"><i style={{background:data.departments.find((d)=>d.id===s.departmentId)?.color}}/>{data.departments.find((d)=>d.id===s.departmentId)?.name}</span></td><td>{s.type}</td><td><span className="room-table"><MapPin size={14}/>{rooms.find((r)=>r.id===s.roomId)?.name}</span></td><td>{s.instructor}</td><td><span className={`approval-chip approval-${s.status??"draft"}`}>{s.status==="published"?"منشور":s.status==="approved"?"معتمد":s.status==="submitted"?"بانتظار الاعتماد":"مسودة"}</span>{s.note&&<small>{s.note}</small>}</td></tr>)}</tbody></table></div></section>}
 
           {activeView === "conflicts" && <section className="panel full-panel"><div className="panel-header"><div><div className="panel-overline">فحص تلقائي قبل النشر</div><h2>{totalConflicts?`${totalConflicts} تعارضات تحتاج حلًا`:"لا توجد تعارضات"}</h2></div><span className={`schedule-status ${totalConflicts?"status-review":"status-ready"}`}><i/>{totalConflicts?"مسودة للمراجعة":"جاهز للنشر"}</span></div>{totalConflicts===0?<div className="all-clear"><div><CheckCircle2 size={25}/></div><h3>كل المواعيد متوافقة</h3><p>فحصنا جميع أيام الأسبوع وتأكدنا من توفر القاعات قبل النشر.</p><button className="button button-primary" onClick={publish}><Check size={16}/> نشر الجدول</button></div>:<div className="conflict-list">{data.sessions.flatMap((session)=>findConflicts(session,data.sessions.filter((other)=>other.id!==session.id),rooms).map((issue,index)=><div className="conflict-row" key={`${session.id}-${index}`}><div className="conflict-symbol"><AlertTriangle size={18}/></div><div className="conflict-main"><strong>{issue.kind==="maintenance"?"قاعة غير متاحة":`تداخل في ${rooms.find((r)=>r.id===session.roomId)?.name}`}</strong><p>{session.title} · {data.departments.find((d)=>d.id===session.departmentId)?.name} · {weekdays[session.day]} {hourLabel(session.start)}–{hourLabel(session.end)}</p><small>{issue.message}</small></div><button className="button button-secondary" onClick={()=>{setDraft({...draft,title:session.title,course:session.course,departmentId:session.departmentId,roomId:session.roomId,day:session.day,start:session.start,end:session.end,type:session.type});setModal("session")}}>تعديل الموعد</button></div>))}</div>}</section>}
 
-          {activeView === "rooms" && <section className="panel full-panel"><div className="panel-header"><div><div className="panel-overline">المباني والقاعات</div><h2>إدارة الأماكن</h2></div><button className="button button-secondary" onClick={()=>setModal("maintenance")}><Wrench size={15}/> تحديث حالة الصيانة</button></div><div className="room-grid">{rooms.map((room)=><div className={`room-card ${room.state==="maintenance"?"room-offline":""}`} key={room.id}><div className="room-card-top"><div className="room-symbol"><DoorOpen size={19}/></div><span className={room.state==="maintenance"?"maintenance-status":"room-open"}>{room.state==="maintenance"?"تحت الصيانة":"متاحة"}</span></div><h3>{room.name}</h3><p>{room.building}</p><div className="room-card-foot"><span><Activity size={14}/> سعة {room.capacity} طالب</span><button onClick={()=>{setMaintenanceDraft({roomId:room.id,note:room.note??"صيانة دورية"});setModal("maintenance")}}>{room.state==="maintenance"?"إعادة للإتاحة":"تسجيل صيانة"}</button></div>{room.note&&room.state==="maintenance"&&<div className="room-note"><Wrench size={13}/>{room.note}</div>}</div>)}</div></section>}
+          {activeView === "rooms" && <section className="panel full-panel"><div className="panel-header"><div><div className="panel-overline">المباني والقاعات</div><h2>إدارة الأماكن</h2></div><button className="button button-secondary" onClick={()=>setModal("maintenance")}><Wrench size={15}/> تحديث حالة الصيانة</button></div><div className="room-grid">{rooms.map((room)=><div className={`room-card ${room.state==="maintenance"?"room-offline":""}`} key={room.id}><div className="room-card-top"><div className="room-symbol"><DoorOpen size={19}/></div><span className={room.state==="maintenance"?"maintenance-status":"room-open"}>{room.state==="maintenance"?"تحت الصيانة":"متاحة"}</span></div><h3>{room.name}</h3><p>{room.building}</p><div className="room-card-foot"><span><Activity size={14}/> {room.capacity ? `سعة ${room.capacity} طالب` : "السعة غير محددة"}</span><button onClick={()=>{setMaintenanceDraft({roomId:room.id,startDate:new Date().toISOString().slice(0,10),endDate:new Date(Date.now()+86400000).toISOString().slice(0,10),reason:room.note??""});setModal("maintenance")}}>إضافة فترة صيانة</button></div>{room.maintenance?.map((entry)=><div className="room-note" key={entry.id}><Wrench size={13}/>{entry.reason} · {entry.startDate}–{entry.endDate} · سجلها {entry.recordedBy}</div>)}{room.note&&!room.maintenance?.length&&<div className="room-note">{room.note}</div>}</div>)}</div></section>}
 
-          <footer className="page-footer"><span><i className="footer-live"/> آخر تحديث: الآن</span><span>مَوعد للمنسقين <b>·</b> مساحة تجريبية ببيانات توضيحية</span></footer>
+          <footer className="page-footer"><span><i className="footer-live"/> آخر تحديث: الآن</span><span>مَوعد للمنسقين <b>·</b> نسخة مشتركة لحسابات الكلية</span></footer>
         </div>
       </section>
 
       {mobileNav&&<button className="nav-scrim" aria-label="إغلاق القائمة" onClick={()=>setMobileNav(false)}/>}
-      {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" onClick={(e)=>e.stopPropagation()}><div className="modal-top"><div><div className="panel-overline">{modal==="session"?"موعد جديد":"تحديث حالة المكان"}</div><h2>{modal==="session"?"إضافة إلى الجدول":"إدارة صيانة القاعات"}</h2></div><button className="small-icon-button" onClick={()=>setModal(null)} aria-label="إغلاق"><X size={18}/></button></div>{modal==="session"?<form className="modal-form" onSubmit={addSession}><label>اسم المقرر<input value={draft.title} onChange={(e)=>setDraft({...draft,title:e.target.value})} placeholder="مثال: قواعد البيانات" required/></label><div className="form-row"><label>كود المقرر<input value={draft.course} onChange={(e)=>setDraft({...draft,course:e.target.value})} placeholder="CS 204" required/></label><label>القسم<select value={draft.departmentId} onChange={(e)=>setDraft({...draft,departmentId:e.target.value})}>{data.departments.map((d)=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div><div className="form-row"><label>اليوم<select value={draft.day} onChange={(e)=>setDraft({...draft,day:Number(e.target.value)})}>{weekdays.map((w,i)=><option key={w} value={i}>{w}</option>)}</select></label><label>نوع المحاضرة<select value={draft.type} onChange={(e)=>setDraft({...draft,type:e.target.value as Session["type"]})}><option>محاضرة</option><option>سكشن</option><option>معمل</option></select></label></div><div className="form-row"><label>من الساعة<select value={draft.start} onChange={(e)=>setDraft({...draft,start:Number(e.target.value)})}>{hours.slice(0,5).map((h)=><option key={h} value={h}>{hourLabel(h)}</option>)}</select></label><label>إلى الساعة<select value={draft.end} onChange={(e)=>setDraft({...draft,end:Number(e.target.value)})}>{hours.slice(1).map((h)=><option key={h} value={h}>{hourLabel(h)}</option>)}</select></label></div><label>القاعة<select value={draft.roomId} onChange={(e)=>setDraft({...draft,roomId:e.target.value})}>{rooms.map((room)=><option key={room.id} value={room.id}>{room.name} {room.state==="maintenance"?"· تحت الصيانة":""}</option>)}</select></label>{checked&&findConflicts({...draft,id:"preview",instructor:"",day:Number(draft.day),start:Number(draft.start),end:Number(draft.end)},data.sessions,rooms).map((item,i)=><div className="form-error" key={i}><AlertTriangle size={15}/>{item.message}</div>)}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={checkDraft}><ShieldCheck size={16}/> فحص التوفر</button><button type="submit" className="button button-primary"><Plus size={16}/> إضافة الموعد</button></div></form>:<form className="modal-form" onSubmit={setMaintenance}><p className="modal-hint">تظهر حالة الصيانة مباشرة لكل المنسقين وتمنع حجز القاعة أثناء فترة الإصلاح.</p><label>اختر القاعة<select value={maintenanceDraft.roomId} onChange={(e)=>setMaintenanceDraft({...maintenanceDraft,roomId:e.target.value})}>{rooms.map((room)=><option key={room.id} value={room.id}>{room.name} · {room.state==="maintenance"?"تحت الصيانة":"متاحة"}</option>)}</select></label><label>ملاحظة الصيانة<input value={maintenanceDraft.note} onChange={(e)=>setMaintenanceDraft({...maintenanceDraft,note:e.target.value})} placeholder="مثال: صيانة أجهزة العرض"/></label><div className="maintenance-info"><Wrench size={17}/><span>سيُحفظ التحديث على {storage==="mongodb"?"قاعدة البيانات المشتركة":"هذه النسخة التجريبية"}.</span></div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={()=>setModal(null)}>إلغاء</button><button type="submit" className="button button-primary"><Check size={16}/> حفظ الحالة</button></div></form>}</section></div>}
+      {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" onClick={(e)=>e.stopPropagation()}><div className="modal-top"><div><div className="panel-overline">{modal==="session"?"موعد جديد":"تحديث حالة المكان"}</div><h2>{modal==="session"?"إضافة إلى الجدول":"إدارة صيانة القاعات"}</h2></div><button className="small-icon-button" onClick={()=>setModal(null)} aria-label="إغلاق"><X size={18}/></button></div>{modal==="session"?<form className="modal-form" onSubmit={addSession}><label>اسم المقرر<input value={draft.title} onChange={(e)=>setDraft({...draft,title:e.target.value})} placeholder="مثال: قواعد البيانات" required/></label><div className="form-row"><label>كود المقرر<input value={draft.course} onChange={(e)=>setDraft({...draft,course:e.target.value})} placeholder="CS 204" required/></label><label>القسم<select value={draft.departmentId} onChange={(e)=>setDraft({...draft,departmentId:e.target.value})}>{data.departments.map((d)=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label></div><div className="form-row"><label>اليوم<select value={draft.day} onChange={(e)=>setDraft({...draft,day:Number(e.target.value)})}>{weekdays.map((w,i)=><option key={w} value={i}>{w}</option>)}</select></label><label>نوع المحاضرة<select value={draft.type} onChange={(e)=>setDraft({...draft,type:e.target.value as Session["type"]})}><option>محاضرة</option><option>سكشن</option><option>معمل</option></select></label></div><div className="form-row"><label>من الساعة<select value={draft.start} onChange={(e)=>setDraft({...draft,start:Number(e.target.value)})}>{hours.slice(0,5).map((h)=><option key={h} value={h}>{hourLabel(h)}</option>)}</select></label><label>إلى الساعة<select value={draft.end} onChange={(e)=>setDraft({...draft,end:Number(e.target.value)})}>{hours.slice(1).map((h)=><option key={h} value={h}>{hourLabel(h)}</option>)}</select></label></div><label>المجموعة الدراسية<select value={draft.groupId} onChange={(e)=>setDraft({...draft,groupId:e.target.value})}>{data.groups.filter((group)=>group.departmentId===draft.departmentId).map((group)=><option key={group.id} value={group.id}>{group.label}</option>)}</select></label><label>القاعة<select value={draft.roomId} onChange={(e)=>setDraft({...draft,roomId:e.target.value})}>{rooms.map((room)=><option key={room.id} value={room.id}>{room.name} {room.state==="maintenance"?"· تحت الصيانة":""}</option>)}</select></label>{checked&&findConflicts({...draft,id:"preview",instructor:"",day:Number(draft.day),start:Number(draft.start),end:Number(draft.end)},data.sessions,rooms).map((item,i)=><div className="form-error" key={i}><AlertTriangle size={15}/>{item.message}</div>)}<div className="modal-actions"><button type="button" className="button button-secondary" onClick={checkDraft}><ShieldCheck size={16}/> فحص التوفر</button><button type="submit" className="button button-primary"><Plus size={16}/> إضافة الموعد</button></div></form>:<form className="modal-form" onSubmit={setMaintenance}><p className="modal-hint">تظهر حالة الصيانة مباشرة لكل المنسقين وتمنع حجز القاعة أثناء فترة الإصلاح.</p><label>اختر القاعة<select value={maintenanceDraft.roomId} onChange={(e)=>setMaintenanceDraft({...maintenanceDraft,roomId:e.target.value})}>{rooms.map((room)=><option key={room.id} value={room.id}>{room.name} · {room.state==="maintenance"?"تحت الصيانة":"متاحة"}</option>)}</select></label><div className="form-row"><label>من تاريخ<input type="date" value={maintenanceDraft.startDate} onChange={(e)=>setMaintenanceDraft({...maintenanceDraft,startDate:e.target.value})} required/></label><label>إلى تاريخ<input type="date" value={maintenanceDraft.endDate} onChange={(e)=>setMaintenanceDraft({...maintenanceDraft,endDate:e.target.value})} required/></label></div><label>سبب الصيانة<input value={maintenanceDraft.reason} onChange={(e)=>setMaintenanceDraft({...maintenanceDraft,reason:e.target.value})} placeholder="مثال: صيانة التكييف" required/></label><div className="maintenance-info"><Wrench size={17}/><span>سيُحفظ السبب والتاريخان واسم المسجل في سجل الصيانة المشترك.</span></div><div className="modal-actions"><button type="button" className="button button-secondary" onClick={()=>setModal(null)}>إلغاء</button><button type="submit" className="button button-primary"><Check size={16}/> حفظ الحالة</button></div></form>}</section></div>}
       {toast&&<div className="toast"><CheckCircle2 size={17}/>{toast}<button onClick={()=>setToast("")} aria-label="إغلاق"><X size={14}/></button></div>}
     </main>
   );

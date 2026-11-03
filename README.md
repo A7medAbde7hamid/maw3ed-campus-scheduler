@@ -1,36 +1,42 @@
 # مَوعد | Maw3ed Campus Scheduler
 
-A responsive Arabic-first workspace for coordinators at Helwan International Technological College (كلية حلوان التكنولوجية الدولية). It provides a shared weekly timetable, room availability and maintenance tracking, conflict checks before a class is added, and a publish gate that blocks schedules with room conflicts.
+منصة عربية لإدارة جداول كلية حلوان التكنولوجية الدولية. تتحقق من تعارض القاعات قبل الحفظ، توثق فترات الصيانة، وتعرض للطالب المواعيد المنشورة فقط.
 
-## Run locally
+## التشغيل
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The app uses its included demo dataset when MongoDB is not configured. The demo sessions are sample data for presentation and should be replaced with verified university schedules before operational use.
+أنشئ `.env.local` من `.env.example` وأضف إعدادات MongoDB والمصادقة قبل تسجيل الدخول. لا توجد كلمات مرور افتراضية ولا تسجيل عام.
 
-The `/login` page includes a demo entry for previews. This is a browser-only demo session, not production authentication. Connect the college's identity provider or provision a secure account system before operational use.
+## إعداد أول مسؤول نظام
 
-## MongoDB persistence
+1. أنشئ قاعدة MongoDB Atlas، اسمح باتصال تطبيق Vercel، ثم أضف URI مشفرًا باسم `MONGODB_URI`.
+2. أضف `BETTER_AUTH_SECRET` عشوائيًا بطول ٣٢ حرفًا على الأقل و`BETTER_AUTH_URL` برابط الموقع.
+3. أنشئ `INITIAL_ADMIN_SETUP_TOKEN` طويلًا، وافتح `/setup` وأنشئ حساب مسؤول النظام. هذا المسار يُغلق تلقائيًا بعد إنشاء أول حساب.
+4. سجّل الدخول كمسؤول نظام، ثم أنشئ حسابات مسؤولي الجداول ورؤساء الأقسام والطلاب. تربط الحسابات الإدارية بالقسم، والطلاب بمجموعة محددة.
 
-Copy `.env.example` to `.env.local` and set `MONGODB_URI` and optionally `MONGODB_DB`. The API uses a single `schedules` collection and the `current` document. GET `/api/schedule` returns the demo dataset when MongoDB is not set. PUT `/api/schedule` persists updates when configured. `/api/health` reports the active storage mode.
+## الأدوار وسير الجدول
 
-## Features
+- مسؤول الجدول يعدل مواعيد قسمه ويرسل المسودة إلى رئيس القسم.
+- رئيس القسم يعتمد المواعيد أو يعيدها لمسؤول الجدول.
+- مسؤول النظام ينشر المواعيد المعتمدة، ويدير الحسابات والقاعات.
+- الطالب يرى جدول مجموعته المنشور ويبحث باسم المادة أو كودها أو القاعة.
 
-- Seven sample departments and 17 sample sessions
-- Weekly timetable with department filtering and a searchable schedule table
-- Room overlap checks with interval-aware time comparisons
-- Maintenance state prevents bookings for unavailable rooms
-- Schedule publication is blocked while room conflicts remain
-- JSON schedule export
-- RTL Arabic interface with compact tablet and mobile layouts
+يُنشأ ٢٨ جدول مجموعة: لكل واحد من الأقسام السبعة مجموعة في كل سنة دراسية من السنوات الأربع. ورد رقم ٢٤ مرة، بينما التفصيل المكتوب يساوي ٢٨؛ لذلك اعتُمد التفصيل. تُزال أرقام القاعات المكررة (A04 وD104) من القائمة. مباني A وG وD وF وC مدرجة، ويمكن لمسؤول النظام إضافة قاعات F وC الناقصة وتحديد السعة لاحقًا.
 
-## Stack
+## الصيانة والتخزين
 
-Next.js App Router, React, TypeScript, CSS, Node.js route handlers, MongoDB driver.
+الجداول والحسابات وفترات الصيانة تحفظ في MongoDB ويشترك فيها المستخدمون. تسجل الصيانة تاريخ البداية والنهاية والسبب واسم من سجلها، وتظهر المواعيد التي تقع على القاعة في أيام الصيانة. يلزم التحقق من أسماء القاعات والسعات غير المعروفة قبل الاعتماد التشغيلي.
 
-## Deploy
+## الأمان والنشر
 
-Deploy the repository to Vercel. Add `MONGODB_URI` and `MONGODB_DB` to the project environment to share edits across users. Without a database connection, the app remains a demo and edits stay in browser memory until the page reloads.
+الجلسات وكلمات المرور تديرها Better Auth على MongoDB. لا يُقبل إنشاء المستخدمين إلا عبر مسؤول النظام، باستثناء إعداد المسؤول الأول برمز لمرة واحدة. أبقِ حماية Vercel SSO مفعلة كما طلب المستخدم؛ الموقع متاح لأعضاء فريق Vercel فقط. بيانات دخول الكلية هنا تُدار كحسابات داخل التطبيق. ربط موفر هوية جامعي (Microsoft/Google/OIDC/SAML) يحتاج إعدادات موفر الكلية التي لم تُرفق.
+
+متغيرات الإنتاج المطلوبة: `MONGODB_URI`, `MONGODB_DB`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `INITIAL_ADMIN_SETUP_TOKEN`.
+
+## الشريحة التعريفية
+
+عرض مختصر: `presentation/Maw3ed-project-overview.pptx`.

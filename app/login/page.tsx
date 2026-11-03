@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, BookOpenCheck, CalendarDays, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
 import "./login.css";
 
 export default function LoginPage() {
@@ -12,14 +13,14 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
 
-  function openDemo() {
-    sessionStorage.setItem("maw3ed-demo-session", "coordinator");
-    router.replace("/");
-  }
-
-  function submit(event: React.FormEvent<HTMLFormElement>) {
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setMessage(email && password ? "تسجيل الدخول بالحسابات الجامعية سيتاح بعد ربط نظام حسابات الكلية." : "اكتب البريد الإلكتروني وكلمة المرور.");
+    if (!email || !password) { setMessage("اكتب البريد الإلكتروني وكلمة المرور."); return; }
+    setMessage("جارٍ التحقق من بيانات الدخول…");
+    const result = await authClient.signIn.email({ email, password });
+    if (result.error) { setMessage("تعذر تسجيل الدخول. راجع البريد وكلمة المرور أو تواصل مع مسؤول النظام."); return; }
+    const account = result.data?.user as { campusRole?: string } | undefined;
+    router.replace(account.campusRole === "student" ? "/student" : account.campusRole === "system_admin" ? "/admin/accounts" : "/");
   }
 
   return <main className="login-page" dir="rtl">
@@ -35,7 +36,7 @@ export default function LoginPage() {
     </section>
     <section className="login-side">
       <div className="login-card">
-        <div className="login-card-heading"><div className="login-symbol"><ShieldCheck size={19}/></div><span>دخول منسقي الجداول</span></div>
+        <div className="login-card-heading"><div className="login-symbol"><ShieldCheck size={19}/></div><span>دخول بحساب الكلية</span></div>
         <h2>أهلًا بيك</h2>
         <p className="login-lede">سجّل دخولك لمتابعة جدول كليتك.</p>
         <form className="login-form" onSubmit={submit}>
@@ -46,9 +47,8 @@ export default function LoginPage() {
           {message&&<p className="login-message" role="status">{message}</p>}
           <button className="login-submit" type="submit">تسجيل الدخول <ArrowLeft size={16}/></button>
         </form>
-        <div className="login-divider"><span>للتجربة الآن</span></div>
-        <button className="demo-login" type="button" onClick={openDemo}><span><CalendarDays size={17}/></span> دخول العرض التجريبي</button>
-        <p className="demo-note">النسخة الحالية تستخدم بيانات توضيحية. تسجيل الدخول الفعلي يتطلب ربط حسابات الكلية.</p>
+        <p className="demo-note">حسابات النظام ينشئها مسؤول النظام بعد التحقق من بيانات أعضاء الكلية. إنشاء الحسابات العامة مغلق.</p>
+        <a className="demo-login" href="/setup"><span><CalendarDays size={17}/></span> إعداد مسؤول النظام لأول مرة</a>
         <div className="login-help">محتاج مساعدة؟ <span>تواصل مع مسؤول النظام في الكلية</span></div>
       </div>
       <footer className="login-footer"><span>© كلية حلوان التكنولوجية الدولية</span><span>منصة مَوعد</span></footer>

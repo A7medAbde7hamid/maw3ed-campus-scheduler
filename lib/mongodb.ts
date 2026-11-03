@@ -14,3 +14,7 @@ export async function getDatabase() {
   const client = await clientPromise;
   return client.db(process.env.MONGODB_DB || "maw3ed");
 }
+
+export function hasMongoConfiguration() {
+  return Boolean(uri);
+}
