@@ -1,0 +1,298 @@
+import { createClient, type User } from "npm:@supabase/supabase-js@2.118.0";
+import { demoData } from "./demo-data.ts";
+
+const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+const publishableKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")!;
+const legacyServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const secretKeyMap = Deno.env.get("SUPABASE_SECRET_KEYS");
+const secretKey = (secretKeyMap ? JSON.parse(secretKeyMap).default : undefined) ?? legacyServiceKey;
+if (!supabaseUrl || !publishableKey || !secretKey) throw new Error("Supabase function service configuration is missing.");
+
+const admin = createClient(supabaseUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } });
+const corsHeaders = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "authorization, apikey, content-type, x-client-info",
+  "access-control-allow-methods": "POST, OPTIONS",
+};
+
+type Role = "system_admin" | "department_head" | "schedule_coordinator" | "student";
+type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean };
+type Schedule = typeof demoData;
+
+function reply(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+
+async function getProfile(userId: string): Promise<Profile | null> {
+  const { data } = await admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active").eq("id", userId).maybeSingle();
+  return data as Profile | null;
+}
+
+async function authenticatedUser(request: Request) {
+  const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+  if (!token) return { error: "سجّل الدخول أولًا.", status: 401 as const };
+  const identity = createClient(supabaseUrl, publishableKey, { auth: { autoRefreshToken: false, persistSession: false } });
+  const { data, error } = await identity.auth.getUser(token);
+  if (error || !data.user) return { error: "الجلسة غير صالحة. سجّل الدخول مرة أخرى.", status: 401 as const };
+  return { authUser: data.user, profile: await getProfile(data.user.id), status: 200 as const };
+}
+
+function asCampusUser(authUser: User, profile: Profile) {
+  return { id: authUser.id, name: profile.display_name, email: profile.email, campusRole: profile.campus_role, departmentId: profile.department_id ?? undefined, groupId: profile.group_id ?? undefined, active: profile.active };
+}
+
+function hasRole(profile: Profile | null, ...roles: Role[]) {
+  return !!profile?.active && roles.includes(profile.campus_role);
+}
+
+function overlaps(a: { day: number; start: number; end: number; roomId: string }, b: { day: number; start: number; end: number; roomId: string }) {
+  return a.day === b.day && a.roomId === b.roomId && a.start < b.end && a.end > b.start;
+}
+
+function maintenanceMatch(record: { startDate: string; endDate: string }, weekday: number) {
+  const start = new Date(`${record.startDate}T00:00:00Z`);
+  const end = new Date(`${record.endDate}T00:00:00Z`);
+  for (const day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) if (day.getUTCDay() === weekday) return true;
+  return false;
+}
+
+function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule["sessions"], rooms: Schedule["rooms"]) {
+  const issues: string[] = [];
+  const room = rooms.find((item) => item.id === candidate.roomId);
+  const maintenance = room?.maintenance?.find((record) => maintenanceMatch(record, candidate.day));
+  if (maintenance) issues.push(`${room?.name} ضمن الصيانة من ${maintenance.startDate} إلى ${maintenance.endDate}: ${maintenance.reason}`);
+  else if (room?.state === "maintenance" && !room.maintenance?.length) issues.push(`${room.name} غير متاحة بسبب الصيانة${room.note ? `: ${room.note}` : "."}`);
+  for (const session of sessions) if (session.id !== candidate.id && overlaps(candidate, session)) issues.push(`المكان محجوز لـ «${session.title}» في ${session.start}:00–${session.end}:00.`);
+  return issues;
+}
+
+async function ensureScheduleSeed() {
+  const { error } = await admin.from("campus_schedule").upsert({
+    id: "current", data: demoData, version: 1, updated_at: new Date().toISOString(), updated_by: null,
+  }, { onConflict: "id", ignoreDuplicates: true });
+  if (error) throw error;
+}
+
+async function readSchedule() {
+  await ensureScheduleSeed();
+  const { data, error } = await admin.from("campus_schedule").select("data,version").eq("id", "current").single();
+  if (error || !data) return null;
+  return { schedule: data.data as Schedule, version: Number(data.version ?? 1) };
+}
+
+async function saveSchedule(userId: string, currentVersion: number, data: Schedule) {
+  const { data: saved, error } = await admin.from("campus_schedule")
+    .update({ data, version: currentVersion + 1, updated_at: new Date().toISOString(), updated_by: userId })
+    .eq("id", "current").eq("version", currentVersion).select("version").maybeSingle();
+  if (error) throw error;
+  return !!saved;
+}
+
+function validateSchedule(payload: any): string | null {
+  if (!payload || !Array.isArray(payload.rooms) || !Array.isArray(payload.sessions) || !Array.isArray(payload.departments) || !Array.isArray(payload.groups)) return "بيانات الجدول غير مكتملة.";
+  const ids = new Set<string>();
+  for (const session of payload.sessions) {
+    if (!session.id || ids.has(session.id)) return "يوجد رقم موعد مفقود أو مكرر.";
+    ids.add(session.id);
+    const roomExists = payload.rooms.some((room: any) => room.id === session.roomId);
+    const departmentExists = payload.departments.some((department: any) => department.id === session.departmentId);
+    const group = payload.groups.find((candidate: any) => candidate.id === session.groupId);
+    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 4 || !Number.isFinite(session.start) || !Number.isFinite(session.end) || session.start < 8 || session.end > 22 || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
+  }
+  return null;
+}
+
+async function handler(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method !== "POST") return reply({ error: "طريقة الطلب غير مدعومة." }, 405);
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body.action !== "string") return reply({ error: "الطلب غير مكتمل." }, 400);
+  const action = body.action as string;
+
+  if (action === "setup-status") {
+    const { data, error } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).single();
+    if (error || !data) return reply({ error: "قاعدة البيانات لم تكتمل تهيئتها." }, 503);
+    return reply({ initialized: data.initialized });
+  }
+  if (action === "health") {
+    await ensureScheduleSeed().catch(() => undefined);
+    const [schedule, setup] = await Promise.all([
+      admin.from("campus_schedule").select("id").eq("id", "current").maybeSingle(),
+      admin.from("campus_setup_state").select("id").eq("id", 1).maybeSingle(),
+    ]);
+    const ok = !schedule.error && !setup.error && !!schedule.data && !!setup.data;
+    return reply({ ok, storage: ok ? "supabase" : "unavailable" }, ok ? 200 : 503);
+  }
+
+  const auth = await authenticatedUser(request);
+  if (!("authUser" in auth)) return reply({ error: auth.error }, auth.status);
+  const { authUser, profile } = auth;
+
+  if (action === "bootstrap-admin") {
+    if (profile) return reply({ error: "حسابك مُهيأ بالفعل.", user: asCampusUser(authUser, profile) }, 409);
+    const { data: claim, error: claimError } = await admin.from("campus_setup_state")
+      .update({ initialized: true, initial_admin_id: authUser.id, updated_at: new Date().toISOString() })
+      .eq("id", 1).eq("initialized", false).select("id").maybeSingle();
+    if (claimError || !claim) return reply({ error: "تم إنشاء مسؤول النظام الأول بالفعل." }, 409);
+    const { data: created, error: profileError } = await admin.from("campus_profiles").insert({
+      id: authUser.id, email: (authUser.email ?? "").toLowerCase(), display_name: String(authUser.user_metadata?.full_name ?? authUser.email ?? "مسؤول النظام"), campus_role: "system_admin", active: true,
+    }).select("id,email,display_name,campus_role,department_id,group_id,active").single();
+    if (profileError || !created) {
+      await admin.from("campus_setup_state").update({ initialized: false, initial_admin_id: null, updated_at: new Date().toISOString() }).eq("id", 1).eq("initial_admin_id", authUser.id);
+      return reply({ error: "تعذر إكمال إنشاء حساب المسؤول." }, 500);
+    }
+    return reply({ created: true, user: asCampusUser(authUser, created as Profile) }, 201);
+  }
+
+  if (!profile?.active) return reply({ error: "الحساب غير مفعّل أو لم يخصص له مسؤول النظام دورًا." }, 403);
+  if (action === "profile") return reply({ user: asCampusUser(authUser, profile) });
+
+  if (action === "accounts-list") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const [{ data: profiles, error: profilesError }, { data: userList, error: usersError }] = await Promise.all([
+      admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active,created_at").order("created_at", { ascending: false }),
+      admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+    ]);
+    if (profilesError || usersError) return reply({ error: "تعذر تحميل الحسابات." }, 500);
+    const users = new Map(userList.users.map((item) => [item.id, item]));
+    return reply((profiles ?? []).map((item) => ({ id: item.id, name: item.display_name, email: item.email, campusRole: item.campus_role, departmentId: item.department_id, groupId: item.group_id, active: item.active, createdAt: item.created_at, emailConfirmed: !!users.get(item.id)?.email_confirmed_at })));
+  }
+
+  if (action === "account-create") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
+    const { name, email, password, campusRole, departmentId, groupId } = body;
+    const allowed: Role[] = ["system_admin", "department_head", "schedule_coordinator", "student"];
+    if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !email.includes("@") || typeof password !== "string" || password.length < 12 || !allowed.includes(campusRole)) return reply({ error: "أدخل الاسم والبريد وكلمة مرور من ١٢ حرفًا واختر دورًا صحيحًا." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
+    if (["department_head", "schedule_coordinator"].includes(campusRole) && !current.schedule.departments.some((department) => department.id === departmentId)) return reply({ error: "اختر قسمًا صحيحًا لهذا الدور." }, 400);
+    if (campusRole === "student") {
+      const group = current.schedule.groups.find((item) => item.id === groupId);
+      if (!group || group.departmentId !== departmentId) return reply({ error: "اختر قسمًا ومجموعة دراسية متطابقين." }, 400);
+    }
+    if (["department_head", "schedule_coordinator"].includes(campusRole)) {
+      const { data: duplicate } = await admin.from("campus_profiles").select("id").eq("campus_role", campusRole).eq("department_id", departmentId).eq("active", true).maybeSingle();
+      if (duplicate) return reply({ error: "يوجد بالفعل حساب نشط بهذا الدور لهذا القسم." }, 409);
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    const { data: created, error: createError } = await admin.auth.admin.createUser({ email: normalizedEmail, password, email_confirm: true, user_metadata: { full_name: name.trim() } });
+    if (createError || !created.user) return reply({ error: createError?.message ?? "تعذر إنشاء الحساب." }, 400);
+    const { error: profileError } = await admin.from("campus_profiles").insert({ id: created.user.id, email: normalizedEmail, display_name: name.trim(), campus_role: campusRole, department_id: departmentId ?? null, group_id: groupId ?? null, active: true });
+    if (profileError) {
+      await admin.auth.admin.deleteUser(created.user.id);
+      return reply({ error: profileError.code === "23505" ? "هذا الدور مسجل بالفعل لهذا القسم." : "تعذر حفظ صلاحية الحساب." }, 409);
+    }
+    return reply({ created: true, user: { id: created.user.id, name: name.trim(), email: normalizedEmail, campusRole, departmentId: departmentId ?? null, groupId: groupId ?? null } }, 201);
+  }
+
+  if (action === "schedule-get") {
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const today = new Date().toISOString().slice(0, 10);
+    current.schedule.rooms = current.schedule.rooms.map((room) => room.maintenance?.length ? { ...room, state: room.maintenance.some((entry) => entry.startDate <= today && entry.endDate >= today) ? "maintenance" : "available" } : room);
+    if (profile.campus_role === "student") current.schedule.sessions = current.schedule.sessions.filter((item) => item.status === "published" && item.departmentId === profile.department_id && item.groupId === profile.group_id);
+    else if (profile.campus_role === "department_head") current.schedule.sessions = current.schedule.sessions.filter((item) => item.departmentId === profile.department_id);
+    return reply({ ...current.schedule, storage: "supabase", version: current.version });
+  }
+
+  if (action === "schedule-save") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "ليس لديك صلاحية تعديل الجداول." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const invalid = validateSchedule(body);
+    if (invalid) return reply({ error: invalid }, 400);
+    let next: Schedule;
+    if (profile.campus_role === "schedule_coordinator") {
+      const dept = profile.department_id;
+      if (!dept) return reply({ error: "حسابك غير مرتبط بقسم." }, 403);
+      const theirs = current.schedule.sessions.filter((item) => item.departmentId !== dept);
+      const attemptedOthers = body.sessions.filter((item: any) => item.departmentId !== dept);
+      if (JSON.stringify(theirs) !== JSON.stringify(attemptedOthers)) return reply({ error: "يمكنك تعديل جدول قسمك فقط." }, 403);
+      const mine = body.sessions.filter((item: any) => item.departmentId === dept).map((item: any) => ({ ...item, status: "draft" }));
+      const combined = [...theirs, ...mine];
+      const issue = mine.flatMap((session: any) => findIssues(session, combined, body.rooms).map((message: string) => ({ session: session.title, message })))[0];
+      if (issue) return reply({ error: "لا يمكن حفظ موعد يتعارض مع حجز أو صيانة.", conflicts: [issue] }, 409);
+      next = { ...current.schedule, ...body, sessions: combined, published: false };
+    } else {
+      const issue = body.sessions.flatMap((session: any) => findIssues(session, body.sessions.filter((other: any) => other.id !== session.id), body.rooms).map((message: string) => ({ session: session.title, message })))[0];
+      if (issue) return reply({ error: "أصلح تعارضات الجدول قبل الحفظ.", conflicts: [issue] }, 409);
+      const invalidPublish = body.sessions.some((session: any) => session.status === "published" && !["approved", "published"].includes(current.schedule.sessions.find((old) => old.id === session.id)?.status ?? ""));
+      if (invalidPublish) return reply({ error: "يجب اعتماد الجدول من رئيس القسم قبل نشره." }, 409);
+      next = { ...body, published: false } as Schedule;
+    }
+    const saved = await saveSchedule(authUser.id, current.version, next);
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    return reply({ saved: true, storage: "supabase" });
+  }
+
+  if (action === "schedule-transition") {
+    const { action: transition, sessionIds, note } = body;
+    const allowed = transition === "submit" ? hasRole(profile, "schedule_coordinator", "system_admin") : hasRole(profile, "department_head", "system_admin");
+    if (!allowed) return reply({ error: "هذه الخطوة غير متاحة لصلاحيتك." }, 403);
+    if (!Array.isArray(sessionIds) || !sessionIds.length || !["submit", "approve", "publish", "return"].includes(transition)) return reply({ error: "طلب اعتماد غير مكتمل." }, 400);
+    if (transition === "publish" && profile.campus_role !== "system_admin") return reply({ error: "النشر النهائي لمسؤول النظام." }, 403);
+    if (transition === "submit" && profile.campus_role !== "schedule_coordinator" && profile.campus_role !== "system_admin") return reply({ error: "إرسال الجدول للمراجعة لمسؤول الجدول." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const required = transition === "submit" ? "draft" : transition === "approve" ? "submitted" : transition === "publish" ? "approved" : "submitted";
+    const selected = current.schedule.sessions.filter((item) => sessionIds.includes(item.id));
+    if (selected.length !== sessionIds.length || selected.some((item) => item.status !== required || (profile.campus_role !== "system_admin" && item.departmentId !== profile.department_id))) return reply({ error: "بعض المواعيد خارج قسمك أو حالتها لا تسمح بهذه الخطوة." }, 409);
+    if (transition === "approve" || transition === "publish") {
+      const issue = selected.flatMap((session) => findIssues(session, current.schedule.sessions.filter((item) => item.id !== session.id), current.schedule.rooms).map((message) => ({ session: session.title, message })))[0];
+      if (issue) return reply({ error: transition === "approve" ? "يوجد تعارض أو صيانة مؤثرة؛ لا يمكن اعتماد الجدول." : "يوجد تعارض قبل النشر.", conflicts: [issue] }, 409);
+    }
+    const sessions = current.schedule.sessions.map((item) => !sessionIds.includes(item.id) ? item : transition === "submit" ? { ...item, status: "submitted", submittedBy: profile.display_name } : transition === "approve" ? { ...item, status: "approved", approvedBy: profile.display_name } : transition === "return" ? { ...item, status: "draft", note } : { ...item, status: "published" });
+    const next = { ...current.schedule, sessions, published: transition === "publish" ? sessions.every((item) => item.status === "published") : current.schedule.published } as Schedule;
+    const saved = await saveSchedule(authUser.id, current.version, next);
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    return reply({ saved: true, action: transition });
+  }
+
+  if (action === "maintenance-create") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "سجّل الدخول بصلاحية مسؤول النظام أو مسؤول الجدول." }, 403);
+    const roomId = typeof body.roomId === "string" ? body.roomId : "";
+    const startDate = typeof body.startDate === "string" ? body.startDate : "";
+    const endDate = typeof body.endDate === "string" ? body.endDate : "";
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    const start = new Date(`${startDate}T00:00:00Z`); const end = new Date(`${endDate}T23:59:59Z`);
+    if (!roomId || !/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate) || Number.isNaN(start.valueOf()) || Number.isNaN(end.valueOf()) || end < start || end.getTime() - start.getTime() > 366 * 86400000 || !reason) return reply({ error: "أدخل القاعة وفترة صيانة صحيحة لا تتجاوز سنة وسببًا واضحًا." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const room = current.schedule.rooms.find((item) => item.id === roomId);
+    if (!room) return reply({ error: "القاعة غير موجودة." }, 404);
+    const record = { id: crypto.randomUUID(), startDate, endDate, reason, recordedBy: profile.display_name };
+    const today = new Date().toISOString().slice(0, 10);
+    const updatedRoom = { ...room, state: startDate <= today && endDate >= today ? "maintenance" as const : "available" as const, note: reason, maintenance: [...(room.maintenance ?? []), record] };
+    const updated = { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule;
+    const saved = await saveSchedule(authUser.id, current.version, updated);
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    const affected = current.schedule.sessions.filter((session) => session.roomId === roomId && maintenanceMatch(record, session.day)).map((session) => ({ title: session.title, course: session.course, day: session.day, start: session.start, end: session.end, departmentId: session.departmentId }));
+    return reply({ saved: true, maintenance: record, affected, warning: affected.length ? "يوجد مواعيد مسجلة على القاعة ضمن فترة الصيانة." : null }, 201);
+  }
+
+  if (action === "room-create") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "إضافة الأماكن لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id.trim().toUpperCase() : "";
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const building = body.building;
+    const capacity = body.capacity;
+    if (!id || !name || !["A", "G", "D", "F", "C"].includes(building) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل رقم القاعة واسمها ومبنى صحيحًا وسعة منطقية." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    if (current.schedule.rooms.some((room) => room.id.toUpperCase() === id)) return reply({ error: "رقم القاعة مستخدم بالفعل." }, 409);
+    const room = { id, name, building, capacity, state: "available" as const };
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: [...current.schedule.rooms, room] });
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    return reply({ room }, 201);
+  }
+
+  return reply({ error: "الإجراء غير معروف." }, 404);
+}
+
+Deno.serve(async (request) => {
+  try { return await handler(request); }
+  catch (error) {
+    console.error("campus-api failure", error);
+    return reply({ error: "تعذر إكمال العملية. حاول مرة أخرى أو تواصل مع مسؤول النظام." }, 500);
+  }
+});
