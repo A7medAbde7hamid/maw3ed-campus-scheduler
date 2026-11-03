@@ -31,5 +31,5 @@ Next.js App Router, React, TypeScript, CSS, Node.js route handlers, MongoDB driv
 
 ## Deploy
 
-Deploy the repository to Vercel. Add `MONGODB_URI` and `MONGODB_DB` to the project environment to share edits across users. Without a database connection, the app remains a demo and edits are held in the current browser session.
+Deploy the repository to Vercel. Add `MONGODB_URI` and `MONGODB_DB` to the project environment to share edits across users. Without a database connection, the app remains a demo and edits stay in browser memory until the page reloads.
 
