@@ -14,6 +14,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
   const [setupReady, setSetupReady] = useState<boolean | null>(null);
+  const [existingAdminLogin, setExistingAdminLogin] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -43,6 +44,8 @@ export default function LoginPage() {
     router.replace("/admin/accounts");
   }
 
+  const creatingFirstAdmin = setupReady === true && !existingAdminLogin;
+
   return <main className="login-page" dir="rtl">
     <section className="login-story">
       <div className="login-brand"><span className="login-brand-mark"><CalendarDays size={20}/></span><strong>مَوعد</strong><span>MAW3ED</span></div>
@@ -56,19 +59,20 @@ export default function LoginPage() {
     </section>
     <section className="login-side">
       <div className="login-card">
-        <div className="login-card-heading"><div className="login-symbol"><ShieldCheck size={19}/></div><span>{setupReady ? "الحساب الأول للكلية" : "دخول بحساب الكلية"}</span></div>
-        <h2>{setupReady ? "ابدأ بحساب المسؤول" : "أهلًا بيك"}</h2>
-        <p className="login-lede">{setupReady ? "أنشئ الحساب الأول؛ بعد تسجيل الدخول يصبح مسؤول النظام ويضيف بقية الحسابات." : "سجّل دخولك لمتابعة جدول كليتك."}</p>
-        <form className="login-form" onSubmit={setupReady ? createFirstAdmin : submit}>
-          {setupReady && <><label htmlFor="campus-name">اسم مسؤول النظام</label><input id="campus-name" required value={name} onChange={(event)=>setName(event.target.value)} placeholder="الاسم بالكامل"/> </>}
+        <div className="login-card-heading"><div className="login-symbol"><ShieldCheck size={19}/></div><span>{creatingFirstAdmin ? "الحساب الأول للكلية" : setupReady ? "دخول مسؤول النظام الأول" : "دخول بحساب الكلية"}</span></div>
+        <h2>{creatingFirstAdmin ? "ابدأ بحساب المسؤول" : setupReady ? "أهلًا بيك" : "أهلًا بيك"}</h2>
+        <p className="login-lede">{creatingFirstAdmin ? "أنشئ الحساب الأول؛ بعد تسجيل الدخول يصبح مسؤول النظام ويضيف بقية الحسابات." : setupReady ? "سجّل بالحساب الموجود لإعداده كمسؤول النظام الأول." : "سجّل دخولك لمتابعة جدول كليتك."}</p>
+        <form className="login-form" onSubmit={creatingFirstAdmin ? createFirstAdmin : submit}>
+          {creatingFirstAdmin && <><label htmlFor="campus-name">اسم مسؤول النظام</label><input id="campus-name" required value={name} onChange={(event)=>setName(event.target.value)} placeholder="الاسم بالكامل"/> </>}
           <label htmlFor="campus-email">البريد الإلكتروني الجامعي</label>
           <input id="campus-email" type="email" autoComplete="username" required value={email} onChange={(event)=>setEmail(event.target.value)} placeholder="name@university.edu.eg"/>
-          <label htmlFor="campus-password">كلمة المرور {setupReady ? "(١٢ حرفًا على الأقل)" : ""}</label>
-          <div className="password-field"><input id="campus-password" type={showPassword?"text":"password"} autoComplete={setupReady?"new-password":"current-password"} minLength={setupReady?12:undefined} required value={password} onChange={(event)=>setPassword(event.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" aria-label={showPassword?"إخفاء كلمة المرور":"إظهار كلمة المرور"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div>
+          <label htmlFor="campus-password">كلمة المرور {creatingFirstAdmin ? "(١٢ حرفًا على الأقل)" : ""}</label>
+          <div className="password-field"><input id="campus-password" type={showPassword?"text":"password"} autoComplete={creatingFirstAdmin?"new-password":"current-password"} minLength={creatingFirstAdmin?12:undefined} required value={password} onChange={(event)=>setPassword(event.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" aria-label={showPassword?"إخفاء كلمة المرور":"إظهار كلمة المرور"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div>
           {message&&<p className="login-message" role="status">{message}</p>}
-          <button className="login-submit" disabled={busy || setupReady === null} type="submit">{busy ? "جارٍ التحقق…" : setupReady ? "إنشاء حساب المسؤول" : "تسجيل الدخول"} <ArrowLeft size={16}/></button>
+          <button className="login-submit" disabled={busy || setupReady === null} type="submit">{busy ? "جارٍ التحقق…" : creatingFirstAdmin ? "إنشاء حساب المسؤول" : setupReady ? "دخول وإعداد المسؤول" : "تسجيل الدخول"} <ArrowLeft size={16}/></button>
         </form>
-        <p className="demo-note">{setupReady ? "الحساب الأول يُنشأ مرة واحدة من داخل صفحة الدخول، ولا توجد صفحة إعداد منفصلة." : "حسابات النظام ينشئها مسؤول النظام فقط. لا يوجد تسجيل عام."}</p>
+        {setupReady && <button type="button" className="first-admin-toggle" onClick={()=>{setExistingAdminLogin((value)=>!value);setMessage("");}}>{creatingFirstAdmin ? "لدي حساب بالفعل — تسجيل الدخول" : "إنشاء حساب المسؤول الأول"}</button>}
+        <p className="demo-note">{creatingFirstAdmin ? "الحساب الأول يُنشأ مرة واحدة من داخل صفحة الدخول، ولا توجد صفحة إعداد منفصلة." : "حسابات النظام ينشئها مسؤول النظام فقط. لا يوجد تسجيل عام."}</p>
         <div className="login-help">محتاج مساعدة؟ <span>تواصل مع مسؤول النظام في الكلية</span></div>
       </div>
       <footer className="login-footer"><span>© كلية حلوان التكنولوجية الدولية</span><span>منصة مَوعد</span></footer>

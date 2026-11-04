@@ -16,13 +16,12 @@ async function loadAccount(): Promise<CampusUser | null> {
 }
 
 async function bootstrapIfNeeded() {
-  const profile = await fetch("/api/session", { cache: "no-store" });
-  if (profile.ok) return profile.json();
-  if (profile.status !== 404) return null;
   const status = await fetch("/api/setup-status", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
-  if (!status || status.initialized) return null;
-  const created = await fetch("/api/bootstrap", { method: "POST" });
-  if (!created.ok) return null;
+  if (!status) return null;
+  if (!status.initialized) {
+    const created = await fetch("/api/bootstrap", { method: "POST" });
+    if (!created.ok) return null;
+  }
   const response = await fetch("/api/session", { cache: "no-store" });
   return response.ok ? response.json() : null;
 }

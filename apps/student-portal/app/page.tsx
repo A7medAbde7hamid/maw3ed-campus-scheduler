@@ -1,0 +1,132 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { createBrowserClient } from "@supabase/ssr";
+import type { Session } from "@supabase/supabase-js";
+import { ArrowLeft, BookOpen, CalendarDays, Clock3, DoorOpen, GraduationCap, LogOut, Mail, MapPin, Search, ShieldCheck, UserRound } from "lucide-react";
+
+type CampusUser = { id: string; name: string; email: string; campusRole: string; departmentId?: string; groupId?: string };
+type ClassSession = { id: string; title: string; course: string; type: string; day: number; start: number; end: number; roomId: string; instructor: string };
+type Schedule = { semester: string; departments: { id: string; name: string }[]; groups: { id: string; label: string }[]; rooms: { id: string; name: string; building: string }[]; sessions: ClassSession[] };
+
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
+const supabase = createBrowserClient(url, key);
+const weekdays = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
+
+async function campusRequest(action: string, session: Session, extra: Record<string, unknown> = {}) {
+  const response = await fetch(`${url}/functions/v1/campus-api`, {
+    method: "POST", cache: "no-store",
+    headers: { "content-type": "application/json", apikey: key, authorization: `Bearer ${session.access_token}` },
+    body: JSON.stringify({ action, ...extra }),
+  });
+  return { response, data: await response.json().catch(() => ({})) };
+}
+
+export default function StudentPortal() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<CampusUser | null>(null);
+  const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [fullName, setFullName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [studentCode, setStudentCode] = useState("");
+  const [search, setSearch] = useState("");
+  const [day, setDay] = useState("all");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setChecking(false); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!session) { setProfile(null); setSchedule(null); return; }
+    void (async () => {
+      const account = await campusRequest("profile", session);
+      if (!active) return;
+      if (!account.response.ok || !account.data?.user) { setProfile(null); setSchedule(null); return; }
+      const user = account.data.user as CampusUser;
+      if (user.campusRole !== "student") {
+        await supabase.auth.signOut();
+        if (!active) return;
+        setSession(null);
+        setMessage("هذه البوابة مخصصة للطلاب. استخدم بوابة إدارة الكلية لحسابات المسؤولين.");
+        setProfile(null);
+        setSchedule(null);
+        return;
+      }
+      setProfile(user);
+      const result = await campusRequest("schedule-get", session);
+      if (active && result.response.ok) setSchedule(result.data as Schedule);
+    })().catch(() => { if (active) setMessage("تعذر الاتصال الآن. حاول مرة أخرى."); });
+    return () => { active = false; };
+  }, [session]);
+
+  const visible = useMemo(() => (schedule?.sessions ?? []).filter((item) =>
+    (day === "all" || item.day === Number(day)) &&
+    `${item.title} ${item.course} ${item.roomId} ${schedule?.rooms.find((room) => room.id === item.roomId)?.name ?? ""}`.toLowerCase().includes(search.toLowerCase()),
+  ), [schedule, day, search]);
+
+  async function claimCode(code: string, activeSession = session) {
+    if (!activeSession) { setMessage("سجّل الدخول أولًا، ثم أدخل كود الطالب لربط الحساب."); return false; }
+    const result = await campusRequest("student-claim", activeSession, { studentCode: code.trim() });
+    if (!result.response.ok) { setMessage(result.data?.error ?? "تعذر ربط الكود. راجعه وحاول ثانية."); return false; }
+    setProfile(result.data.user as CampusUser);
+    setMessage("تم تفعيل حساب الطالب وربط مجموعتك.");
+    const timetable = await campusRequest("schedule-get", activeSession);
+    if (timetable.response.ok) setSchedule(timetable.data as Schedule);
+    return true;
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setMessage("");
+    try {
+      if (mode === "register") {
+        if (!/^\d{7}$/.test(studentCode.trim())) { setMessage("كود الطالب يتكون من ٧ أرقام."); setBusy(false); return; }
+        const result = await supabase.auth.signUp({
+          email: email.trim(), password,
+          options: { data: { full_name: fullName.trim() }, emailRedirectTo: `${window.location.origin}/auth/callback` },
+        });
+        if (result.error) { setMessage(result.error.message); setBusy(false); return; }
+        if (result.data.session) {
+          setSession(result.data.session);
+          await claimCode(studentCode, result.data.session);
+        } else {
+          setMessage("تم إنشاء الحساب. أكّد بريدك الإلكتروني، ثم ارجع وسجّل الدخول بالكود نفسه لربطه بجدولك.");
+          setMode("login");
+        }
+      } else {
+        const result = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (result.error) setMessage("تعذر الدخول. راجع البريد وكلمة المرور أو أنشئ حسابًا جديدًا.");
+        else { setSession(result.data.session); setMessage(""); }
+      }
+    } catch { setMessage("تعذر الاتصال. تحقق من الإنترنت وحاول مرة أخرى."); }
+    setBusy(false);
+  }
+
+  async function signOut() { await supabase.auth.signOut(); setProfile(null); setSchedule(null); setSession(null); setMode("login"); setMessage(""); }
+
+  if (checking) return <main className="boot-state">جارٍ فتح بوابة الطالب…</main>;
+
+  if (profile && schedule) return <main className="portal" dir="rtl">
+    <header className="topbar"><a className="brand" href="/"><span className="brand-icon"><CalendarDays size={20}/></span><b>مَوعد</b><i>بوابة الطالب</i></a><div className="topbar-campus"><span>كلية حلوان التكنولوجية الدولية</span><strong>{profile.name}</strong></div><button className="logout" onClick={signOut}><LogOut size={16}/> خروج</button></header>
+    <section className="welcome"><div><span className="eyebrow">الجدول الدراسي · {schedule.semester}</span><h1>أهلًا {profile.name.split(" ")[0]}، يومك صار أوضح.</h1><p>{schedule.departments.find((item) => item.id === profile.departmentId)?.name} <span>·</span> {schedule.groups.find((item) => item.id === profile.groupId)?.label}</p></div><div className="welcome-icon"><GraduationCap size={30}/></div></section>
+    <section className="schedule-panel"><div className="panel-heading"><div><span className="eyebrow">مواعيدك المعتمدة</span><h2>جدول الأسبوع</h2></div><span className="class-count">{visible.length} موعد</span></div><div className="filters"><label className="search-field"><Search size={18}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن مادة أو كود أو قاعة"/></label><label className="day-select"><span>اليوم</span><select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">كل الأسبوع</option>{weekdays.map((name, i) => <option key={name} value={i}>{name}</option>)}</select></label></div>
+      {visible.length ? <div className="class-list">{visible.map((item) => { const room = schedule.rooms.find((candidate) => candidate.id === item.roomId); return <article className="class-card" key={item.id}><div className="class-day"><b>{weekdays[item.day]}</b><span><Clock3 size={14}/>{String(item.start).padStart(2,"0")}:00 – {String(item.end).padStart(2,"0")}:00</span></div><div className="class-info"><h3>{item.title}</h3><span>{item.course} <i>·</i> {item.type}</span></div><div className="class-room"><span className="room-mark"><DoorOpen size={17}/></span><div><b>{room?.name ?? item.roomId}</b><small>مبنى {room?.building ?? "—"}</small></div></div><div className="class-teacher">{item.instructor}</div></article>; })}</div> : <div className="empty-state"><BookOpen size={25}/><b>لا توجد مواعيد منشورة لهذا الاختيار</b><span>سيظهر جدولك هنا فور اعتماد مواعيد مجموعتك.</span></div>}
+    </section><footer className="portal-footer"><ShieldCheck size={15}/> يعرض هذا الحساب المواعيد المنشورة لمجموعتك فقط.</footer>
+  </main>;
+
+  const needsCode = !!session;
+  return <main className="auth-shell" dir="rtl"><section className="auth-story"><a className="brand brand-light" href="/"><span className="brand-icon"><CalendarDays size={20}/></span><b>مَوعد</b><i>MAW3ED</i></a><div className="story-middle"><span className="eyebrow light">كلية حلوان التكنولوجية الدولية</span><h1>جدولك الدراسي،<br/><em>في جيبك.</em></h1><p>تابع محاضراتك وقاعاتك من بوابة واحدة، وابحث عن المادة أو المكان في ثواني.</p><div className="story-points"><span><CalendarDays size={17}/> جدولك حسب مجموعتك</span><span><MapPin size={17}/> القاعة والمبنى بوضوح</span><span><Search size={17}/> بحث سريع بالمادة</span></div></div><div className="story-note">معلومات تسجيلك محمية، وكلمة المرور تُدار عبر نظام مصادقة آمن.</div><div className="orb orb-a"/><div className="orb orb-b"/></section>
+    <section className="auth-side"><div className="auth-card"><div className="auth-heading"><span className="heading-icon">{needsCode ? <ShieldCheck size={19}/> : mode === "register" ? <UserRound size={19}/> : <GraduationCap size={19}/>}</span><span>{needsCode ? "ربط الحساب بالجدول" : mode === "register" ? "حساب طالب جديد" : "بوابة الطالب"}</span></div><h2>{needsCode ? "أدخل كودك الدراسي" : mode === "register" ? "سجّل لأول مرة" : "أهلًا بيك"}</h2><p className="auth-lede">{needsCode ? "سجّل دخولك أولًا، ثم أدخل كود الطالب من الكشف لربط مجموعتك." : mode === "register" ? "استخدم بياناتك وكود الطالب الموجود في كشف القسم." : "سجّل دخولك لمتابعة جدول مجموعتك المنشور."}</p>
+      {needsCode ? <form className="form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setMessage(""); await claimCode(studentCode); setBusy(false); }}><label htmlFor="claim-code">كود الطالب</label><input id="claim-code" inputMode="numeric" autoComplete="off" maxLength={7} required value={studentCode} onChange={(e)=>setStudentCode(e.target.value.replace(/\D/g,""))} placeholder="٧ أرقام كما في الكشف"/><p className="field-hint">يُستخدم الكود مرة واحدة لربط حسابك بالقسم والمجموعة الصحيحة.</p>{message&&<p className="notice" role="status">{message}</p>}<button className="primary" disabled={busy} type="submit">{busy?"جارٍ الربط…":"ربط الحساب بالجدول"}<ArrowLeft size={17}/></button><button className="text-button" type="button" onClick={signOut}>تسجيل الخروج</button></form> : <form className="form" onSubmit={submit}>{mode === "register" && <><label htmlFor="student-name">الاسم كما في الكشف</label><input id="student-name" autoComplete="name" required maxLength={120} value={fullName} onChange={(e)=>setFullName(e.target.value)} placeholder="الاسم بالكامل"/><label htmlFor="student-code">كود الطالب</label><input id="student-code" inputMode="numeric" autoComplete="off" maxLength={7} required value={studentCode} onChange={(e)=>setStudentCode(e.target.value.replace(/\D/g,""))} placeholder="٧ أرقام كما في الكشف"/></>}<label htmlFor="student-email">البريد الإلكتروني</label><div className="input-icon"><Mail size={16}/><input id="student-email" type="email" autoComplete="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="name@example.com"/></div><label htmlFor="student-password">كلمة المرور {mode === "register" && <small>· ١٢ حرفًا على الأقل</small>}</label><input id="student-password" type="password" autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 12 : undefined} required value={password} onChange={(e)=>setPassword(e.target.value)} placeholder="اكتب كلمة المرور"/>{message&&<p className="notice" role="status">{message}</p>}<button className="primary" disabled={busy} type="submit">{busy ? "لحظة واحدة…" : mode === "register" ? "إنشاء حساب الطالب" : "تسجيل الدخول"}<ArrowLeft size={17}/></button></form>}
+      {!needsCode && <div className="switch-mode">{mode === "login" ? "أول مرة تستخدم البوابة؟" : "لديك حساب بالفعل؟"}<button type="button" onClick={()=>{setMode(mode === "login" ? "register" : "login");setMessage("");}}>{mode === "login" ? "سجّل بالكود" : "تسجيل الدخول"}</button></div>}
+      <p className="privacy-note"><ShieldCheck size={14}/> لا تُحفظ كلمة المرور كنص مقروء.</p>
+    </div><footer className="side-footer">© كلية حلوان التكنولوجية الدولية <span>مَوعد للطلاب</span></footer></section></main>;
+}

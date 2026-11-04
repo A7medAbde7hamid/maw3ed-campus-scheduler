@@ -22,10 +22,16 @@ export const demoData: ScheduleData = {
     id: name, name, building, state: "available" as const,
     ...(name === "C-ROOM-01" ? { note: "اسم القاعة وسعتها يحتاجان تأكيدًا من مسؤول النظام" } : {}),
   }))),
-  groups: departments.flatMap((department) => [1, 2, 3, 4].map((year) => ({
-    id: `${department.id}-y${year}`, departmentId: department.id, year: year as 1 | 2 | 3 | 4,
-    section: 1, label: `الفرقة ${year}`,
-  }))),
+  groups: departments.flatMap((department) => [1, 2, 3, 4].flatMap((year) => {
+    if (department.id === "ai" && year === 2) return Array.from({ length: 15 }, (_, index) => ({
+      id: `ai-y2-g${index + 1}`, departmentId: department.id, year: 2 as const,
+      section: index + 1, label: `الفرقة الثانية · المجموعة ${index + 1}`,
+    }));
+    return [{
+      id: `${department.id}-y${year}`, departmentId: department.id, year: year as 1 | 2 | 3 | 4,
+      section: 1, label: `الفرقة ${year}`,
+    }];
+  })),
   sessions: [
     { id: "s1", title: "مقدمة في الذكاء الاصطناعي", course: "AI 101", departmentId: "ai", instructor: "د. مريم خالد", roomId: "A301", day: 0, start: 9, end: 11, type: "محاضرة", groupId: "ai-y1", status: "published" },
     { id: "s2", title: "مبادئ الأمن السيبراني", course: "CY 104", departmentId: "cybersecurity", instructor: "م. أحمد سامي", roomId: "G101", day: 0, start: 9, end: 11, type: "سكشن", groupId: "cybersecurity-y1", status: "published" },

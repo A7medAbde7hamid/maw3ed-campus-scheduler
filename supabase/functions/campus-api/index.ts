@@ -144,6 +144,37 @@ async function handler(request: Request): Promise<Response> {
     return reply({ created: true, user: asCampusUser(authUser, created as Profile) }, 201);
   }
 
+  if (action === "student-claim") {
+    if (profile) return reply({ error: "هذا الحساب مرتبط بالفعل بنظام الكلية." }, 409);
+    if (!authUser.email_confirmed_at) return reply({ error: "أكد بريدك الإلكتروني قبل ربط الكود." }, 403);
+    const studentCode = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
+    if (!/^\d{7}$/.test(studentCode)) return reply({ error: "أدخل كود الطالب المكوّن من ٧ أرقام." }, 400);
+    const { data: setup } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).maybeSingle();
+    if (!setup?.initialized) return reply({ error: "لم يتم إعداد مسؤول النظام بعد." }, 503);
+    const { data: student } = await admin.from("campus_student_registry")
+      .select("department_id,group_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
+    if (!student) return reply({ error: "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى." }, 400);
+    const { data: claim } = await admin.from("campus_student_registry")
+      .update({ claimed_by: authUser.id, registered_at: new Date().toISOString() })
+      .eq("student_code", studentCode).is("claimed_by", null).select("student_code").maybeSingle();
+    if (!claim) return reply({ error: "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى." }, 409);
+    const displayName = String(authUser.user_metadata?.full_name ?? "طالب").trim().slice(0, 120) || "طالب";
+    const { data: created, error: profileError } = await admin.from("campus_profiles").insert({
+      id: authUser.id,
+      email: (authUser.email ?? "").toLowerCase(),
+      display_name: displayName,
+      campus_role: "student",
+      department_id: student.department_id,
+      group_id: student.group_id,
+      active: true,
+    }).select("id,email,display_name,campus_role,department_id,group_id,active").single();
+    if (profileError || !created) {
+      await admin.from("campus_student_registry").update({ claimed_by: null, registered_at: null }).eq("student_code", studentCode).eq("claimed_by", authUser.id);
+      return reply({ error: "تعذر إكمال تسجيل الطالب. سجّل الدخول وحاول ربط الكود مرة أخرى." }, 409);
+    }
+    return reply({ created: true, user: asCampusUser(authUser, created as Profile) }, 201);
+  }
+
   if (!profile?.active) return reply({ error: "الحساب غير مفعّل أو لم يخصص له مسؤول النظام دورًا." }, 403);
   if (action === "profile") return reply({ user: asCampusUser(authUser, profile) });
 
