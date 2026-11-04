@@ -61,6 +61,9 @@ export const authClient = {
   },
   async signOut() { return supabaseBrowser.auth.signOut(); },
   async signUpFirstAdmin({ name, email, password }: { name: string; email: string; password: string }) {
+    if (email.trim().toLowerCase() !== "a7medabde7hamid@hitu.edu") {
+      return { error: { message: "استخدم البريد الجامعي المحدد لمسؤول النظام الأول: A7medAbde7hamid@hitu.edu" }, needsConfirmation: false };
+    }
     const result = await supabaseBrowser.auth.signUp({
       email,
       password,

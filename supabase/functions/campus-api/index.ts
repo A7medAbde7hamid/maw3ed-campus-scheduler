@@ -7,6 +7,7 @@ const legacyServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const secretKeyMap = Deno.env.get("SUPABASE_SECRET_KEYS");
 const secretKey = (secretKeyMap ? JSON.parse(secretKeyMap).default : undefined) ?? legacyServiceKey;
 if (!supabaseUrl || !publishableKey || !secretKey) throw new Error("Supabase function service configuration is missing.");
+const initialAdminEmail = "a7medabde7hamid@hitu.edu";
 
 const admin = createClient(supabaseUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } });
 const corsHeaders = {
@@ -130,6 +131,7 @@ async function handler(request: Request): Promise<Response> {
 
   if (action === "bootstrap-admin") {
     if (profile) return reply({ error: "حسابك مُهيأ بالفعل.", user: asCampusUser(authUser, profile) }, 409);
+    if ((authUser.email ?? "").trim().toLowerCase() !== initialAdminEmail) return reply({ error: "إنشاء مسؤول النظام الأول متاح للبريد الجامعي الذي حدده مالك النظام فقط." }, 403);
     const { data: claim, error: claimError } = await admin.from("campus_setup_state")
       .update({ initialized: true, initial_admin_id: authUser.id, updated_at: new Date().toISOString() })
       .eq("id", 1).eq("initialized", false).select("id").maybeSingle();
