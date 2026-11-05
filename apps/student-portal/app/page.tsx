@@ -130,3 +130,4 @@ export default function StudentPortal() {
       <p className="privacy-note"><ShieldCheck size={14}/> لا تُحفظ كلمة المرور كنص مقروء.</p>
     </div><footer className="side-footer">© كلية حلوان التكنولوجية الدولية <span>مَوعد للطلاب</span></footer></section></main>;
 }
+
