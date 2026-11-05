@@ -8,13 +8,13 @@ import "./login.css";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState("a7medabde7hamid@gmail.com");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
   const [setupReady, setSetupReady] = useState<boolean | null>(null);
-  const [existingAdminLogin, setExistingAdminLogin] = useState(false);
+  const [existingAdminLogin, setExistingAdminLogin] = useState(true);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -64,8 +64,8 @@ export default function LoginPage() {
         <p className="login-lede">{creatingFirstAdmin ? "أنشئ الحساب الأول؛ بعد تسجيل الدخول يصبح مسؤول النظام ويضيف بقية الحسابات." : setupReady ? "سجّل بالحساب الموجود لإعداده كمسؤول النظام الأول." : "سجّل دخولك لمتابعة جدول كليتك."}</p>
         <form className="login-form" onSubmit={creatingFirstAdmin ? createFirstAdmin : submit}>
           {creatingFirstAdmin && <><label htmlFor="campus-name">اسم مسؤول النظام</label><input id="campus-name" required value={name} onChange={(event)=>setName(event.target.value)} placeholder="الاسم بالكامل"/> </>}
-          <label htmlFor="campus-email">البريد الإلكتروني الجامعي</label>
-          <input id="campus-email" type="email" autoComplete="username" required value={email} onChange={(event)=>setEmail(event.target.value)} placeholder="name@university.edu.eg"/>
+          <label htmlFor="campus-email">البريد الإلكتروني لمسؤول النظام</label>
+          <input id="campus-email" type="email" autoComplete="username" required value={email} onChange={(event)=>setEmail(event.target.value)} placeholder="name@example.com"/>
           <label htmlFor="campus-password">كلمة المرور {creatingFirstAdmin ? "(١٢ حرفًا على الأقل)" : ""}</label>
           <div className="password-field"><input id="campus-password" type={showPassword?"text":"password"} autoComplete={creatingFirstAdmin?"new-password":"current-password"} minLength={creatingFirstAdmin?12:undefined} required value={password} onChange={(event)=>setPassword(event.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" aria-label={showPassword?"إخفاء كلمة المرور":"إظهار كلمة المرور"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div>
           {message&&<p className="login-message" role="status">{message}</p>}
@@ -79,3 +79,4 @@ export default function LoginPage() {
     </section>
   </main>;
 }
+
