@@ -152,7 +152,7 @@ async function handler(request: Request): Promise<Response> {
     const studentCode = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
     if (!/^\d{7}$/.test(studentCode)) return reply({ error: "أدخل كود الطالب المكوّن من ٧ أرقام." }, 400);
     const { data: setup } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).maybeSingle();
-    if (!setup?.initialized) return reply({ error: "لم يتم إعداد مسؤول النظام بعد." }, 503);
+    if (!setup?.initialized) return reply({ error: "حسابك محفوظ، لكن مسؤول النظام لم يُكمل الإعداد بعد. لا تُعد التسجيل. بعد تهيئة النظام، سجّل الدخول وأدخل كودك مرة أخرى." }, 503);
     const { data: student } = await admin.from("campus_student_registry")
       .select("department_id,group_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
     if (!student) return reply({ error: "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى." }, 400);
