@@ -49,7 +49,7 @@ async function decryptId(value?: string | null) {
     const [iv, data] = value.split(".");
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: Uint8Array.from(atob(iv), (c) => c.charCodeAt(0)) }, aes, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
     return new TextDecoder().decode(plain);
-  } catch { return ""; }
+  } catch (error) { console.error("national id decrypt failed", error instanceof Error ? error.message : "unknown"); throw new Error("decrypt-failed"); }
 }
 async function hashId(value: string) {
   const { hmac } = await keys();
@@ -352,7 +352,12 @@ async function handler(request: Request): Promise<Response> {
     const full = body.full === true;
     if (full) await audit(authUser.id, "students-export", `${students?.length ?? 0} rows`);
     const decrypted = new Map<string, string>();
-    for (const row of privates ?? []) decrypted.set((row as any).user_id, await decryptId((row as any).national_id_enc));
+    let decryptFailures = 0;
+    for (const row of privates ?? []) {
+      try { decrypted.set((row as any).user_id, await decryptId((row as any).national_id_enc)); }
+      catch { decryptFailures += 1; }
+    }
+    if (full && decryptFailures) return reply({ error: `تعذر فك تشفير ${decryptFailures} رقم قومي. التصدير توقف حتى لا يخرج ملف ناقص. راجع مفتاح التشفير.` }, 500);
     return reply((await Promise.all((students ?? []).map(async (row: any) => {
       const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
       const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
@@ -366,7 +371,8 @@ async function handler(request: Request): Promise<Response> {
     const { data } = await admin.from("campus_student_private").select("national_id_enc").eq("user_id", id).maybeSingle();
     if (!data) return reply({ error: "غير موجود." }, 404);
     await audit(authUser.id, "national-id-reveal", id);
-    return reply({ nationalId: await decryptId((data as any).national_id_enc) });
+    try { return reply({ nationalId: await decryptId((data as any).national_id_enc) }); }
+    catch { return reply({ error: "تعذر فك التشفير. راجع مفتاح التشفير." }, 500); }
   }
 
   if (action === "maintenance-delete") {
@@ -461,14 +467,24 @@ async function handler(request: Request): Promise<Response> {
       const theirs = current.schedule.sessions.filter((item) => item.departmentId !== dept);
       const attemptedOthers = body.sessions.filter((item: any) => item.departmentId !== dept);
       if (JSON.stringify(theirs) !== JSON.stringify(attemptedOthers)) return reply({ error: "يمكنك تعديل جدول قسمك فقط." }, 403);
-      const mine = body.sessions.filter((item: any) => item.departmentId === dept).map((item: any) => ({ ...item, status: "draft" }));
+      // Untouched sessions keep their status. Only new or edited ones go back to draft.
+      const oldById = new Map(current.schedule.sessions.map((item: any) => [item.id, item]));
+      const strip = (item: any) => JSON.stringify({ ...item, status: undefined, submittedBy: undefined, approvedBy: undefined, note: undefined });
+      let changed = false;
+      const mine = body.sessions.filter((item: any) => item.departmentId === dept).map((item: any) => {
+        const old: any = oldById.get(item.id);
+        if (old && old.departmentId === dept && strip(old) === strip(item)) return old;
+        changed = true;
+        return { ...item, status: "draft", submittedBy: undefined, approvedBy: undefined };
+      });
+      if (current.schedule.sessions.filter((item: any) => item.departmentId === dept).length !== mine.length) changed = true;
       const combined = [...theirs, ...mine];
       const serverView = { ...current.schedule, sessions: combined };
       const invalidMine = validateSchedule(serverView);
       if (invalidMine) return reply({ error: invalidMine }, 400);
       const issue = mine.flatMap((session: any) => findIssues(session, combined, current.schedule.rooms).map((message: string) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: "لا يمكن حفظ موعد يتعارض مع حجز أو صيانة.", conflicts: [issue] }, 409);
-      next = { ...current.schedule, sessions: combined, published: false } as Schedule;
+      next = { ...current.schedule, sessions: combined, published: changed ? false : current.schedule.published } as Schedule;
     } else {
       const issue = body.sessions.flatMap((session: any) => findIssues(session, body.sessions.filter((other: any) => other.id !== session.id), body.rooms).map((message: string) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: "أصلح تعارضات الجدول قبل الحفظ.", conflicts: [issue] }, 409);

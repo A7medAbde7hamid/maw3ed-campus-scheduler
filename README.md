@@ -4,7 +4,7 @@
 
 ## التطبيقات
 
-- لوحة الإدارة: `https://maw3ed-campus-scheduler.vercel.app`، محمية بتسجيل دخول فريق Vercel SSO.
+- لوحة الإدارة: `https://maw3ed-campus-scheduler.vercel.app`، صفحة الدخول متاحة للعامة، والبيانات محمية بتسجيل دخول Supabase والأدوار.
 - بوابة الطلاب: `https://maw3ed-student-portal.vercel.app`، عامة ومناسبة للتثبيت كتطبيق PWA. دخول الطلاب بالبريد وكلمة المرور، وربط الحساب بكود الطالب مرة واحدة.
 - مستودع الكود: `https://github.com/A7medAbde7hamid/maw3ed-campus-scheduler`.
 
