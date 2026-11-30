@@ -9,6 +9,8 @@ const secretKey = (secretKeyMap ? JSON.parse(secretKeyMap).default : undefined) 
 if (!supabaseUrl || !publishableKey || !secretKey) throw new Error("Supabase function service configuration is missing.");
 const initialAdminEmail = "a7medabde7hamid@gmail.com";
 
+const mailer = createClient(supabaseUrl, publishableKey, { auth: { autoRefreshToken: false, persistSession: false } });
+const portalOrigins = ["https://maw3ed-student-portal.vercel.app"];
 const admin = createClient(supabaseUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } });
 const corsHeaders = {
   "access-control-allow-origin": "*",
@@ -249,7 +251,7 @@ async function handler(request: Request): Promise<Response> {
     const idHash = await hashId(nationalId);
     const { data: dupId } = await admin.from("campus_student_private").select("user_id").eq("national_id_hash", idHash).maybeSingle();
     if (dupId) return reply({ error: genericError }, 400);
-    const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
+    const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: false, user_metadata: { full_name: fullName } });
     if (createError || !created.user) return reply({ error: genericError }, 400 );
     const userId = created.user.id;
     const rollback = async () => {
@@ -262,7 +264,10 @@ async function handler(request: Request): Promise<Response> {
     if (profileError) { await rollback(); return reply({ error: genericError }, 409); }
     const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id_enc: await encryptId(nationalId), national_id_hash: idHash, student_code: studentCode });
     if (privateError) { await rollback(); return reply({ error: genericError }, 409); }
-    return reply({ created: true }, 201);
+    const origin = request.headers.get("origin");
+    const redirectTo = `${origin && portalOrigins.includes(origin) ? origin : portalOrigins[0]}/`;
+    const { error: mailError } = await mailer.auth.resend({ type: "signup", email, options: { emailRedirectTo: redirectTo } });
+    return reply({ created: true, confirmationSent: !mailError }, 201);
   }
 
   const auth = await authenticatedUser(request);

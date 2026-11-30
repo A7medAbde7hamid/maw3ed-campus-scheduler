@@ -36,7 +36,7 @@ export default function StudentPortal() {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<CampusUser | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot" | "reset">("login");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -56,6 +56,13 @@ export default function StudentPortal() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(true);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  async function resendConfirmation() {
+    setBusy(true);
+    const sent = await supabase.auth.resend({ type: "signup", email: email.trim(), options: { emailRedirectTo: `${window.location.origin}/` } });
+    setMessage(sent.error ? "استنى دقيقة وحاول مرة تانية." : "بعتنا رابط تأكيد جديد. راجع بريدك والـSpam.");
+    setBusy(false);
+  }
 
   useEffect(() => {
     void fetch(`${url}/functions/v1/campus-api`, { method: "POST", cache: "no-store", headers: { "content-type": "application/json", apikey: key }, body: JSON.stringify({ action: "registration-options" }) })
@@ -68,7 +75,7 @@ export default function StudentPortal() {
 
   useEffect(() => {
     void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setChecking(false); });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => { setSession(next); if (event === "PASSWORD_RECOVERY") { setMode("reset"); setMessage(""); } });
     return () => subscription.unsubscribe();
   }, []);
 
@@ -124,12 +131,23 @@ export default function StudentPortal() {
         const res = await fetch(`${url}/functions/v1/campus-api`, { method: "POST", cache: "no-store", headers: { "content-type": "application/json", apikey: key }, body: JSON.stringify({ action: "student-register", fullName: name, email: email.trim(), password, nationalId, studentCode: studentCode.trim() }) });
         const out = await res.json().catch(() => ({}));
         if (!res.ok) { setMessage(out?.error ?? "تعذر التسجيل. حاول مرة أخرى."); setBusy(false); return; }
-        const login = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (login.error) { setMessage("تم إنشاء حسابك. سجّل الدخول من الصفحة الرئيسية."); setMode("login"); }
-        else { setSession(login.data.session); setNationalId(""); setPassword(""); setMessage(""); }
+        setNationalId(""); setPassword(""); setConfirmPassword("");
+        setMode("login");
+        setMessage("تم إنشاء حسابك. أرسلنا رابط تأكيد إلى بريدك، افتحه ثم سجّل الدخول هنا لتشوف جدولك. (راجع الـSpam لو مجاش)");
+      } else if (mode === "forgot") {
+        const sent = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/` });
+        if (sent.error && /rate|seconds|limit/i.test(sent.error.message)) setMessage("استنى دقيقة وحاول مرة تانية.");
+        else { setMode("login"); setMessage("لو البريد ده مسجل عندنا، هيوصله رابط لتغيير كلمة المرور خلال دقيقة. راجع الـSpam كمان."); }
+      } else if (mode === "reset") {
+        if (password !== confirmPassword) { setMessage("كلمتا المرور غير متطابقتين."); setBusy(false); return; }
+        if (password.length < 12) { setMessage("كلمة المرور ١٢ حرفًا على الأقل."); setBusy(false); return; }
+        const updated = await supabase.auth.updateUser({ password });
+        if (updated.error) setMessage("تعذر تغيير كلمة المرور. الرابط ممكن يكون انتهى، اطلب رابط جديد.");
+        else { setPassword(""); setConfirmPassword(""); setMode("login"); setMessage("تم تغيير كلمة المرور."); }
       } else {
         const result = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (result.error) setMessage("تعذر الدخول. راجع البريد وكلمة المرور أو أنشئ حسابًا جديدًا.");
+        if (result.error && /not confirmed/i.test(result.error.message)) { setUnconfirmed(true); setMessage("لازم تأكد بريدك الأول. افتح رابط التأكيد اللي وصلك، أو اطلب رابط جديد."); }
+        else if (result.error) setMessage("تعذر الدخول. راجع البريد وكلمة المرور أو أنشئ حسابًا جديدًا.");
         else { setSession(result.data.session); setMessage(""); }
       }
     } catch { setMessage("تعذر الاتصال. تحقق من الإنترنت وحاول مرة أخرى."); }
@@ -140,7 +158,7 @@ export default function StudentPortal() {
 
   if (checking) return <main className="boot-state">جارٍ فتح بوابة الطالب…</main>;
 
-  if (profile && schedule) return <main className="portal" dir="rtl">
+  if (profile && schedule && mode !== "reset") return <main className="portal" dir="rtl">
     <header className="topbar"><a className="brand" href="/"><span className="brand-icon"><CalendarDays size={20}/></span><b>مَوعد</b><i>بوابة الطالب</i></a><div className="topbar-campus"><span>كلية حلوان التكنولوجية الدولية</span><strong>{profile.name}</strong></div><button className="logout" onClick={signOut}><LogOut size={16}/> خروج</button></header>
     <section className="welcome"><div><span className="eyebrow">الجدول الدراسي · {schedule.semester}</span><h1>أهلًا {profile.name.split(" ")[0]}، يومك صار أوضح.</h1><p>{schedule.departments.find((item) => item.id === profile.departmentId)?.name} <span>·</span> {schedule.groups.find((item) => item.id === profile.groupId)?.label}</p></div><div className="welcome-icon"><GraduationCap size={30}/></div></section>
     <section className="schedule-panel"><div className="panel-heading"><div><span className="eyebrow">مواعيدك المعتمدة</span><h2>جدول الأسبوع</h2></div><span className="class-count">{visible.length} موعد</span></div><div className="filters"><div className="week-toggle" role="group" aria-label="الأسبوع"><button type="button" className={week === 1 ? "on" : ""} onClick={() => setWeek(1)}>الأسبوع الأول</button><button type="button" className={week === 2 ? "on" : ""} onClick={() => setWeek(2)}>الأسبوع الثاني</button></div><label className="search-field"><Search size={18}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن مادة أو كود أو قاعة"/></label><label className="day-select"><span>اليوم</span><select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">كل الأسبوع</option>{dayOrder.map((i) => <option key={i} value={i}>{weekdays[i]}</option>)}</select></label></div>
@@ -148,11 +166,12 @@ export default function StudentPortal() {
     </section><footer className="portal-footer"><ShieldCheck size={15}/> يعرض هذا الحساب المواعيد المنشورة لمجموعتك فقط.</footer>
   </main>;
 
-  const needsCode = !!session;
+  const needsCode = !!session && mode !== "reset";
+  const strongMode = mode === "register" || mode === "reset";
   return <main className="auth-shell" dir="rtl"><section className="auth-story"><a className="brand brand-light" href="/"><span className="brand-icon"><CalendarDays size={20}/></span><b>مَوعد</b><i>MAW3ED</i></a><div className="story-middle"><span className="eyebrow light">كلية حلوان التكنولوجية الدولية</span><h1>جدولك الدراسي،<br/><em>في جيبك.</em></h1><p>تابع محاضراتك وقاعاتك من بوابة واحدة، وابحث عن المادة أو المكان في ثواني.</p><div className="story-points"><span><CalendarDays size={17}/> جدولك حسب مجموعتك</span><span><MapPin size={17}/> القاعة والمبنى بوضوح</span><span><Search size={17}/> بحث سريع بالمادة</span></div></div><div className="story-note">معلومات تسجيلك محمية، وكلمة المرور تُدار عبر نظام مصادقة آمن.</div><div className="orb orb-a"/><div className="orb orb-b"/></section>
-    <section className="auth-side"><div className="auth-card"><div className="auth-heading"><span className="heading-icon">{needsCode ? <ShieldCheck size={19}/> : mode === "register" ? <UserRound size={19}/> : <GraduationCap size={19}/>}</span><span>{needsCode ? "ربط الحساب بالجدول" : mode === "register" ? "حساب طالب جديد" : "بوابة الطالب"}</span></div><h2>{needsCode ? "أدخل كودك الدراسي" : mode === "register" ? "سجّل لأول مرة" : "أهلًا بيك"}</h2><p className="auth-lede">{needsCode ? "سجّل دخولك أولًا، ثم أدخل كود الطالب من الكشف لربط مجموعتك." : mode === "register" ? "اكتب بياناتك وكود الطالب، وبعد التسجيل يظهر لك قسمك وجدولك مباشرة." : "سجّل دخولك لمتابعة جدول مجموعتك المنشور."}</p>
-      {needsCode ? <form className="form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setMessage(""); await claimCode(studentCode); setBusy(false); }}><label htmlFor="claim-code">كود الطالب</label><input id="claim-code" inputMode="numeric" autoComplete="off" maxLength={7} required value={studentCode} onChange={(e)=>setStudentCode(e.target.value.replace(/\D/g,""))} placeholder="٧ أرقام كما في الكشف"/><p className="field-hint">أدخل الكود مرة واحدة لربط حسابك بمجموعتك. إذا لم يكتمل إعداد مسؤول النظام، احتفظ بحسابك وأعد المحاولة بعد تهيئته.</p>{message&&<p className="notice" role="status">{message}</p>}<button className="primary" disabled={busy} type="submit">{busy?"جارٍ الربط…":"ربط الحساب بالجدول"}<ArrowLeft size={17}/></button><button className="text-button" type="button" onClick={signOut}>تسجيل الخروج</button></form> : <form className="form" onSubmit={submit}>{mode === "register" && <><label htmlFor="student-name">الاسم الثلاثي</label><input id="student-name" autoComplete="name" required maxLength={120} value={fullName} onChange={(e)=>setFullName(e.target.value)} placeholder="الاسم الأول والأب والجد"/><label htmlFor="student-nid">الرقم القومي</label><input id="student-nid" inputMode="numeric" autoComplete="off" maxLength={14} required value={nationalId} onChange={(e)=>setNationalId(e.target.value.replace(/\D/g,""))} placeholder="١٤ رقمًا"/><label htmlFor="student-code">كود الطالب</label><input id="student-code" inputMode="numeric" autoComplete="off" maxLength={7} required value={studentCode} onChange={(e)=>setStudentCode(e.target.value.replace(/\D/g,""))} placeholder="٧ أرقام كما في الكشف"/><p className="field-hint">قسمك ومجموعتك يتحددان تلقائيًا من كود الطالب.</p></>}<label htmlFor="student-email">البريد الإلكتروني (أي بريد)</label><div className="input-icon"><Mail size={16}/><input id="student-email" type="email" autoComplete="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="name@example.com"/></div><label htmlFor="student-password">كلمة المرور {mode === "register" && <small>· ١٢ حرفًا على الأقل</small>}</label><input id="student-password" type={showPw ? "text" : "password"} autoComplete={mode === "register" ? "new-password" : "current-password"} minLength={mode === "register" ? 12 : undefined} required value={password} onChange={(e)=>setPassword(e.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" className="text-button" onClick={()=>setShowPw(!showPw)}>{showPw ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}</button>{mode === "register" && <><label htmlFor="student-password2">تأكيد كلمة المرور</label><input id="student-password2" type={showPw ? "text" : "password"} autoComplete="new-password" required value={confirmPassword} onChange={(e)=>setConfirmPassword(e.target.value)} placeholder="أعد كتابتها"/></>}{message&&<p className="notice" role="status">{message}</p>}<button className="primary" disabled={busy} type="submit">{busy ? "لحظة واحدة…" : mode === "register" ? "إنشاء حساب الطالب" : "تسجيل الدخول"}<ArrowLeft size={17}/></button></form>}
-      {!needsCode && <div className="switch-mode">{mode === "login" ? "أول مرة تستخدم البوابة؟" : "لديك حساب بالفعل؟"}<button type="button" onClick={()=>{setMode(mode === "login" ? "register" : "login");setMessage("");}}>{mode === "login" ? "سجّل بالكود" : "تسجيل الدخول"}</button></div>}
+    <section className="auth-side"><div className="auth-card"><div className="auth-heading"><span className="heading-icon">{needsCode ? <ShieldCheck size={19}/> : mode === "register" ? <UserRound size={19}/> : <GraduationCap size={19}/>}</span><span>{needsCode ? "ربط الحساب بالجدول" : mode === "register" ? "حساب طالب جديد" : mode === "forgot" ? "استرجاع كلمة المرور" : mode === "reset" ? "كلمة مرور جديدة" : "بوابة الطالب"}</span></div><h2>{needsCode ? "أدخل كودك الدراسي" : mode === "register" ? "سجّل لأول مرة" : mode === "forgot" ? "نسيت كلمة المرور؟" : mode === "reset" ? "اختار كلمة مرور جديدة" : "أهلًا بيك"}</h2><p className="auth-lede">{needsCode ? "سجّل دخولك أولًا، ثم أدخل كود الطالب من الكشف لربط مجموعتك." : mode === "register" ? "اكتب بياناتك وكود الطالب، وبعد التسجيل يظهر لك قسمك وجدولك مباشرة." : mode === "forgot" ? "اكتب بريدك وهنبعتلك رابط لتغيير كلمة المرور." : mode === "reset" ? "اكتب كلمة المرور الجديدة (١٢ حرفًا على الأقل)." : "سجّل دخولك لمتابعة جدول مجموعتك المنشور."}</p>
+      {needsCode ? <form className="form" onSubmit={async (e) => { e.preventDefault(); setBusy(true); setMessage(""); await claimCode(studentCode); setBusy(false); }}><label htmlFor="claim-code">كود الطالب</label><input id="claim-code" inputMode="numeric" autoComplete="off" maxLength={7} required value={studentCode} onChange={(e)=>setStudentCode(e.target.value.replace(/\D/g,""))} placeholder="٧ أرقام كما في الكشف"/><p className="field-hint">أدخل الكود مرة واحدة لربط حسابك بمجموعتك. إذا لم يكتمل إعداد مسؤول النظام، احتفظ بحسابك وأعد المحاولة بعد تهيئته.</p>{message&&<p className="notice" role="status">{message}</p>}<button className="primary" disabled={busy} type="submit">{busy?"جارٍ الربط…":"ربط الحساب بالجدول"}<ArrowLeft size={17}/></button><button className="text-button" type="button" onClick={signOut}>تسجيل الخروج</button></form> : <form className="form" onSubmit={submit}>{mode === "register" && <><label htmlFor="student-name">الاسم الثلاثي</label><input id="student-name" autoComplete="name" required maxLength={120} value={fullName} onChange={(e)=>setFullName(e.target.value)} placeholder="الاسم الأول والأب والجد"/><label htmlFor="student-nid">الرقم القومي</label><input id="student-nid" inputMode="numeric" autoComplete="off" maxLength={14} required value={nationalId} onChange={(e)=>setNationalId(e.target.value.replace(/\D/g,""))} placeholder="١٤ رقمًا"/><label htmlFor="student-code">كود الطالب</label><input id="student-code" inputMode="numeric" autoComplete="off" maxLength={7} required value={studentCode} onChange={(e)=>setStudentCode(e.target.value.replace(/\D/g,""))} placeholder="٧ أرقام كما في الكشف"/><p className="field-hint">قسمك ومجموعتك يتحددان تلقائيًا من كود الطالب.</p></>}{mode !== "reset" && <><label htmlFor="student-email">البريد الإلكتروني (أي بريد)</label><div className="input-icon"><Mail size={16}/><input id="student-email" type="email" autoComplete="email" required value={email} onChange={(e)=>setEmail(e.target.value)} placeholder="name@example.com"/></div></>}{mode !== "forgot" && <><label htmlFor="student-password">{mode === "reset" ? "كلمة المرور الجديدة" : "كلمة المرور"} {strongMode && <small>· ١٢ حرفًا على الأقل</small>}</label><input id="student-password" type={showPw ? "text" : "password"} autoComplete={strongMode ? "new-password" : "current-password"} minLength={strongMode ? 12 : undefined} required value={password} onChange={(e)=>setPassword(e.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" className="text-button" onClick={()=>setShowPw(!showPw)}>{showPw ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}</button></>}{strongMode && <><label htmlFor="student-password2">تأكيد كلمة المرور</label><input id="student-password2" type={showPw ? "text" : "password"} autoComplete="new-password" required value={confirmPassword} onChange={(e)=>setConfirmPassword(e.target.value)} placeholder="أعد كتابتها"/></>}{message&&<p className="notice" role="status">{message}</p>}{unconfirmed && mode === "login" && <button className="text-button" type="button" disabled={busy} onClick={resendConfirmation}>إعادة إرسال رابط التأكيد</button>}<button className="primary" disabled={busy} type="submit">{busy ? "لحظة واحدة…" : mode === "register" ? "إنشاء حساب الطالب" : mode === "forgot" ? "ابعتلي الرابط" : mode === "reset" ? "حفظ كلمة المرور" : "تسجيل الدخول"}<ArrowLeft size={17}/></button>{mode === "login" && <button className="text-button" type="button" onClick={()=>{setMode("forgot");setMessage("");setUnconfirmed(false);}}>نسيت كلمة المرور؟</button>}</form>}
+      {!needsCode && mode !== "reset" && <div className="switch-mode">{mode === "login" ? "أول مرة تستخدم البوابة؟" : "لديك حساب بالفعل؟"}<button type="button" onClick={()=>{setMode(mode === "login" ? "register" : "login");setMessage("");setUnconfirmed(false);}}>{mode === "login" ? "سجّل بالكود" : "تسجيل الدخول"}</button></div>}
       <p className="privacy-note"><ShieldCheck size={14}/> لا تُحفظ كلمة المرور كنص مقروء.</p>
     </div><footer className="side-footer">© كلية حلوان التكنولوجية الدولية <span>مَوعد للطلاب</span></footer></section></main>;
 }

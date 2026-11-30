@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, BookOpenCheck, CalendarDays, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { supabaseBrowser } from "@/lib/supabase/client";
 import "./login.css";
 
 export default function LoginPage() {
@@ -16,6 +17,12 @@ export default function LoginPage() {
   const [setupReady, setSetupReady] = useState<boolean | null>(null);
   const [existingAdminLogin, setExistingAdminLogin] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [forgot, setForgot] = useState(false);
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("reset") === "done") setMessage("تم تغيير كلمة المرور. سجّل الدخول بالجديدة.");
+  }, []);
 
   useEffect(() => {
     fetch("/api/setup-status", { cache: "no-store" }).then((response) => response.json())
@@ -29,6 +36,15 @@ export default function LoginPage() {
     if (result.error) { setMessage(result.error.message ?? "راجع البريد وكلمة المرور أو تواصل مع مسؤول النظام."); return; }
     const account = result.data?.user;
     router.replace(account?.campusRole === "student" ? "/student" : account?.campusRole === "department_head" ? "/approvals" : "/");
+  }
+
+  async function sendReset(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); setBusy(true); setMessage("");
+    const sent = await supabaseBrowser.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/auth/callback?next=/reset-password` });
+    setBusy(false);
+    if (sent.error && /rate|seconds|limit/i.test(sent.error.message)) { setMessage("استنى دقيقة وحاول مرة تانية."); return; }
+    setForgot(false);
+    setMessage("لو البريد ده مسجل عندنا، هيوصله رابط لتغيير كلمة المرور خلال دقيقة. راجع الـSpam كمان.");
   }
 
   async function createFirstAdmin(event: React.FormEvent<HTMLFormElement>) {
@@ -62,15 +78,16 @@ export default function LoginPage() {
         <div className="login-card-heading"><div className="login-symbol"><ShieldCheck size={19}/></div><span>{creatingFirstAdmin ? "الحساب الأول للكلية" : setupReady ? "دخول مسؤول النظام الأول" : "دخول بحساب الكلية"}</span></div>
         <h2>{creatingFirstAdmin ? "ابدأ بحساب المسؤول" : setupReady ? "أهلًا بيك" : "أهلًا بيك"}</h2>
         <p className="login-lede">{creatingFirstAdmin ? "أنشئ الحساب الأول؛ بعد تسجيل الدخول يصبح مسؤول النظام ويضيف بقية الحسابات." : setupReady ? "سجّل بالحساب الموجود لإعداده كمسؤول النظام الأول." : "سجّل دخولك لمتابعة جدول كليتك."}</p>
-        <form className="login-form" onSubmit={creatingFirstAdmin ? createFirstAdmin : submit}>
+        <form className="login-form" onSubmit={forgot ? sendReset : creatingFirstAdmin ? createFirstAdmin : submit}>
           {creatingFirstAdmin && <><label htmlFor="campus-name">اسم مسؤول النظام</label><input id="campus-name" required value={name} onChange={(event)=>setName(event.target.value)} placeholder="الاسم بالكامل"/> </>}
           <label htmlFor="campus-email">البريد الإلكتروني</label>
           <input id="campus-email" type="email" autoComplete="username" required value={email} onChange={(event)=>setEmail(event.target.value)} placeholder="name@example.com"/>
-          <label htmlFor="campus-password">كلمة المرور {creatingFirstAdmin ? "(١٢ حرفًا على الأقل)" : ""}</label>
-          <div className="password-field"><input id="campus-password" type={showPassword?"text":"password"} autoComplete={creatingFirstAdmin?"new-password":"current-password"} minLength={creatingFirstAdmin?12:undefined} required value={password} onChange={(event)=>setPassword(event.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" aria-label={showPassword?"إخفاء كلمة المرور":"إظهار كلمة المرور"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div>
+          {!forgot && <><label htmlFor="campus-password">كلمة المرور {creatingFirstAdmin ? "(١٢ حرفًا على الأقل)" : ""}</label>
+          <div className="password-field"><input id="campus-password" type={showPassword?"text":"password"} autoComplete={creatingFirstAdmin?"new-password":"current-password"} minLength={creatingFirstAdmin?12:undefined} required value={password} onChange={(event)=>setPassword(event.target.value)} placeholder="اكتب كلمة المرور"/><button type="button" aria-label={showPassword?"إخفاء كلمة المرور":"إظهار كلمة المرور"} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></>}
           {message&&<p className="login-message" role="status">{message}</p>}
-          <button className="login-submit" disabled={busy || setupReady === null} type="submit">{busy ? "جارٍ التحقق…" : creatingFirstAdmin ? "إنشاء حساب المسؤول" : setupReady ? "دخول وإعداد المسؤول" : "تسجيل الدخول"} <ArrowLeft size={16}/></button>
+          <button className="login-submit" disabled={busy || setupReady === null} type="submit">{busy ? "جارٍ التحقق…" : forgot ? "ابعتلي رابط تغيير كلمة المرور" : creatingFirstAdmin ? "إنشاء حساب المسؤول" : setupReady ? "دخول وإعداد المسؤول" : "تسجيل الدخول"} <ArrowLeft size={16}/></button>
         </form>
+        {!creatingFirstAdmin && <button type="button" className="first-admin-toggle" onClick={()=>{setForgot((value)=>!value);setMessage("");}}>{forgot ? "رجوع لتسجيل الدخول" : "نسيت كلمة المرور؟"}</button>}
         {setupReady && <button type="button" className="first-admin-toggle" onClick={()=>{setExistingAdminLogin((value)=>!value);setMessage("");}}>{creatingFirstAdmin ? "لدي حساب بالفعل — تسجيل الدخول" : "إنشاء حساب المسؤول الأول"}</button>}
         <p className="demo-note">{creatingFirstAdmin ? "الحساب الأول يُنشأ مرة واحدة من داخل صفحة الدخول، ولا توجد صفحة إعداد منفصلة." : "حسابات النظام ينشئها مسؤول النظام فقط. لا يوجد تسجيل عام للمنسقين، والطلاب يسجلون من بوابة الطالب."}</p>
         <div className="login-help">محتاج مساعدة؟ <span>تواصل مع مسؤول النظام في الكلية</span></div>
