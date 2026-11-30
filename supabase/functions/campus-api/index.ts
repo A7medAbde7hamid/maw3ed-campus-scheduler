@@ -63,8 +63,15 @@ function validNationalId(id: string) {
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date > new Date()) return false;
   return ["01","02","03","04","11","12","13","14","15","16","17","18","19","21","22","23","24","25","26","27","28","29","31","32","33","34","35","88"].includes(id.slice(7, 9));
 }
+// Supabase's edge sits behind Cloudflare, which sets cf-connecting-ip itself (a client-sent value is rejected)
+// and overwrites any client x-forwarded-for. Verified against the deployed function. Never trust the first
+// x-forwarded-for entry: callers can set it where no proxy rewrites it.
 function clientIp(request: Request) {
-  return request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+  const pick = (name: string) => {
+    const v = request.headers.get(name)?.trim();
+    return v && /^[0-9a-fA-F:.]{3,45}$/.test(v) ? v : null;
+  };
+  return pick("cf-connecting-ip") ?? pick("sb-forwarded-for") ?? "unknown";
 }
 async function rateLimited(bucket: string, max: number, windowSeconds: number) {
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
