@@ -6,7 +6,7 @@ import {
   Activity, AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpLeft, Bell, BookOpen,
   CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
   CircleHelp, Clock3, DoorOpen, Download, LayoutDashboard, LogOut, MapPin, Menu,
-  Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X,
+  GraduationCap, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench, X,
 } from "lucide-react";
 import { demoData } from "@/lib/demo-data";
 import { findConflicts } from "@/lib/conflicts";
@@ -158,7 +158,7 @@ export default function Home() {
         <div className="brand"><div className="brand-mark"><CalendarDays size={19} strokeWidth={2.3} /></div><span>مَوعد</span><span className="brand-en">MAW3ED</span></div>
         <div className="side-caption">مساحة العمل</div>
         <div className="workspace"><div className="campus-seal">ح</div><div className="workspace-copy"><strong>كلية حلوان التكنولوجية الدولية</strong><span>مساحة منسقي الجداول</span></div></div>
-        {currentUser?.campusRole === "system_admin" && <div className="admin-box"><div className="side-caption" style={{marginTop:22}}>إدارة النظام</div><a className="admin-create" href="/admin/accounts"><span>＋</span> إنشاء حساب جديد</a><div className="department-list"><a className="department-row" href="/admin/accounts"><span>إدارة الحسابات</span></a><a className="department-row" href="/admin/review"><span>مراجعة ونشر الجداول</span></a><a className="department-row" href="/admin/rooms"><span>إدارة القاعات</span></a><a className="department-row" href="/admin/students"><span>الطلاب المسجلون</span></a></div></div>}
+        {currentUser?.campusRole === "system_admin" && <div className="admin-box"><div className="side-caption" style={{marginTop:22}}>إدارة النظام</div><a className="admin-create" href="/admin/accounts"><span>＋</span> إنشاء حساب جديد</a><nav className="side-nav admin-nav"><a className="nav-item" href="/admin/accounts"><Users size={18} /><span>إدارة الحسابات</span></a><a className="nav-item" href="/admin/review"><ShieldCheck size={18} /><span>مراجعة ونشر الجداول</span></a><a className="nav-item" href="/admin/rooms"><DoorOpen size={18} /><span>إدارة القاعات</span></a><a className="nav-item" href="/admin/students"><GraduationCap size={18} /><span>الطلاب المسجلون</span></a></nav></div>}
         <div className="side-caption side-label">القائمة الرئيسية</div>
         <nav className="side-nav">
           {navItems.map(({ id, label, icon: Icon, count }) => <button key={id} className={`nav-item ${activeView === id ? "active" : ""}`} onClick={() => { setActiveView(id); setMobileNav(false); }}><Icon size={18} /><span>{label}</span>{count ? <span className="nav-count">{count}</span> : null}</button>)}
