@@ -8,7 +8,7 @@ import "./login.css";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("a7medabde7hamid@gmail.com");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -28,7 +28,7 @@ export default function LoginPage() {
     setBusy(false);
     if (result.error) { setMessage(result.error.message ?? "راجع البريد وكلمة المرور أو تواصل مع مسؤول النظام."); return; }
     const account = result.data?.user;
-    router.replace(account?.campusRole === "student" ? "/student" : account?.campusRole === "system_admin" ? "/admin/accounts" : account?.campusRole === "department_head" ? "/approvals" : "/");
+    router.replace(account?.campusRole === "student" ? "/student" : account?.campusRole === "department_head" ? "/approvals" : "/");
   }
 
   async function createFirstAdmin(event: React.FormEvent<HTMLFormElement>) {

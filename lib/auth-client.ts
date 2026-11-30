@@ -62,7 +62,7 @@ export const authClient = {
   async signOut() { return supabaseBrowser.auth.signOut(); },
   async signUpFirstAdmin({ name, email, password }: { name: string; email: string; password: string }) {
     if (email.trim().toLowerCase() !== "a7medabde7hamid@gmail.com") {
-      return { error: { message: "استخدم البريد المحدد لمسؤول النظام الأول: a7medabde7hamid@gmail.com" }, needsConfirmation: false };
+      return { error: { message: "هذا البريد غير مخول بإنشاء مسؤول النظام الأول." }, needsConfirmation: false };
     }
     const result = await supabaseBrowser.auth.signUp({
       email,

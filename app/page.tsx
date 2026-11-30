@@ -43,7 +43,6 @@ export default function Home() {
     if (authPending) return;
     if (!authSession) { router.replace("/login"); return; }
     if (currentUser?.campusRole === "student") { router.replace("/student"); return; }
-    if (currentUser?.campusRole === "system_admin") { router.replace("/admin/accounts"); return; }
     if (currentUser?.campusRole === "department_head") { router.replace("/approvals"); return; }
     if (currentUser?.departmentId) { setDepartment(currentUser.departmentId); setDraft((current) => ({ ...current, departmentId: currentUser.departmentId!, groupId: demoData.groups.find((group) => group.departmentId === currentUser.departmentId)?.id ?? current.groupId })); }
     setAuthReady(true);
@@ -150,10 +149,11 @@ export default function Home() {
         <nav className="side-nav">
           {navItems.map(({ id, label, icon: Icon, count }) => <button key={id} className={`nav-item ${activeView === id ? "active" : ""}`} onClick={() => { setActiveView(id); setMobileNav(false); }}><Icon size={18} /><span>{label}</span>{count ? <span className="nav-count">{count}</span> : null}</button>)}
         </nav>
+        {currentUser?.campusRole === "system_admin" && <div className="department-list"><a className="department-row" href="/admin/accounts"><span>إدارة الحسابات</span></a><a className="department-row" href="/admin/review"><span>مراجعة ونشر الجداول</span></a><a className="department-row" href="/admin/rooms"><span>إدارة القاعات</span></a></div>}
         <div className="side-divider" />
         <div className="side-caption">الأقسام المشاركة <span>٧</span></div>
         <div className="department-list">{data.departments.map((item) => <button key={item.id} className="department-row" onClick={() => { setDepartment(department === item.id ? "all" : item.id); setActiveView("schedule"); }}><i style={{ background: item.color }} /><span>{item.name}</span><small>{data.sessions.filter((session) => session.departmentId === item.id).length}</small></button>)}</div>
-        <div className="side-bottom"><button className="help-link" onClick={() => notify("للمساعدة: تواصل مع مسؤول النظام في الكلية.")}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">م</div><div><strong>{currentUser?.name ?? "مستخدم الكلية"}</strong><span>{currentUser?.campusRole === "schedule_coordinator" ? "مسؤول جدول" : "مستخدم الكلية"}</span></div><button aria-label="تسجيل الخروج" onClick={() => { authClient.signOut().then(() => router.replace("/login")); }}><LogOut size={16}/></button></div></div>
+        <div className="side-bottom"><button className="help-link" onClick={() => notify("للمساعدة: تواصل مع مسؤول النظام في الكلية.")}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">م</div><div><strong>{currentUser?.name ?? "مستخدم الكلية"}</strong><span>{currentUser?.campusRole === "schedule_coordinator" ? "مسؤول جدول" : currentUser?.campusRole === "system_admin" ? "مسؤول النظام" : "مستخدم الكلية"}</span></div><button aria-label="تسجيل الخروج" onClick={() => { authClient.signOut().then(() => router.replace("/login")); }}><LogOut size={16}/></button></div></div>
       </aside>
 
       <section className="main-area">
