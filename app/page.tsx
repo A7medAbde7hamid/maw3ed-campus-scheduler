@@ -31,6 +31,7 @@ export default function Home() {
   const [groupFilter, setGroupFilter] = useState("all");
   const [menuOpen, setMenuOpen] = useState(false);
   const [todayLabel, setTodayLabel] = useState("");
+  useEffect(() => { if (!menuOpen) return; const close = (event: MouseEvent) => { if (!(event.target as HTMLElement).closest(".avatar-menu")) setMenuOpen(false); }; document.addEventListener("click", close); return () => document.removeEventListener("click", close); }, [menuOpen]);
   useEffect(() => { setTodayLabel(new Date().toLocaleDateString("ar-EG", { weekday: "long", day: "numeric", month: "long", year: "numeric" })); }, []);
   const [modal, setModal] = useState<Modal>(null);
   const [toast, setToast] = useState("");
