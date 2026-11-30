@@ -46,8 +46,15 @@ function hasRole(profile: Profile | null, ...roles: Role[]) {
   return !!profile?.active && roles.includes(profile.campus_role);
 }
 
-function timesOverlap(a: { day: number; start: number; end: number }, b: { day: number; start: number; end: number }) {
-  return a.day === b.day && a.start < b.end && a.end > b.start;
+type Slot = { title?: string; instructor?: string; roomId?: string; day: number; week?: number; start: number; end: number };
+function weeksOverlap(a: Slot, b: Slot) {
+  return !a.week || !b.week || a.week === b.week;
+}
+function sameClass(a: Slot, b: Slot) {
+  return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end && (a.week ?? 0) === (b.week ?? 0);
+}
+function timesOverlap(a: Slot, b: Slot) {
+  return a.day === b.day && weeksOverlap(a, b) && a.start < b.end && a.end > b.start;
 }
 
 function normalizeName(value?: string) {
@@ -69,7 +76,7 @@ function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule[
   else if (room?.state === "maintenance" && !room.maintenance?.length) issues.push(`${room.name} غير متاحة بسبب الصيانة${room.note ? `: ${room.note}` : "."}`);
   const instructor = normalizeName(candidate.instructor);
   for (const session of sessions) {
-    if (session.id === candidate.id || !timesOverlap(candidate, session)) continue;
+    if (session.id === candidate.id || !timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
     const when = `${session.start}:00–${session.end}:00`;
     if (session.roomId === candidate.roomId) issues.push(`المكان محجوز لـ «${session.title}» في ${when}.`);
     if (instructor && instructor === normalizeName(session.instructor)) issues.push(`${candidate.instructor} عنده «${session.title}» في نفس الوقت ${when}.`);
@@ -109,7 +116,7 @@ function validateSchedule(payload: any): string | null {
     const roomExists = payload.rooms.some((room: any) => room.id === session.roomId);
     const departmentExists = payload.departments.some((department: any) => department.id === session.departmentId);
     const group = payload.groups.find((candidate: any) => candidate.id === session.groupId);
-    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 4 || !Number.isFinite(session.start) || !Number.isFinite(session.end) || session.start < 8 || session.end > 22 || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
+    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isFinite(session.start) || !Number.isFinite(session.end) || session.start < 8 || session.end > 22 || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
   }
   return null;
 }

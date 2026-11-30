@@ -5,8 +5,18 @@ export type Conflict = { kind: ConflictKind; message: string; session?: Session 
 
 // Two sessions overlap when they are on the same day and their time ranges intersect.
 // A session ending at 11 and another starting at 11 do not overlap.
+// A session without a week runs every week. Week 1 and week 2 sessions never meet each other.
+export function weeksOverlap(a: Session, b: Session): boolean {
+  return !a.week || !b.week || a.week === b.week;
+}
+
+// The same class listed once per group (a lecture shared by several groups) is not a clash with itself.
+export function sameClass(a: Session, b: Session): boolean {
+  return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end && (a.week ?? 0) === (b.week ?? 0);
+}
+
 export function timesOverlap(a: Session, b: Session): boolean {
-  return a.day === b.day && a.start < b.end && a.end > b.start;
+  return a.day === b.day && weeksOverlap(a, b) && a.start < b.end && a.end > b.start;
 }
 
 const normalizeName = (value?: string) => (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -32,7 +42,7 @@ export function findConflicts(candidate: Session, sessions: Session[], rooms: Ro
   // 2. Overlap with other sessions: same room, same instructor, or same student group
   const instructor = normalizeName(candidate.instructor);
   for (const session of sessions) {
-    if (session.id === candidate.id || !timesOverlap(candidate, session)) continue;
+    if (session.id === candidate.id || !timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
     if (session.roomId === candidate.roomId) {
       conflicts.push({ kind: "room", message: `المكان محجوز لـ «${session.title}» في ${timeLabel(session)}.`, session });
     }

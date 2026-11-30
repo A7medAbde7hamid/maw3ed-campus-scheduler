@@ -6,7 +6,7 @@ export type Room = {
 export type StudyGroup = { id: string; departmentId: string; year: 1 | 2 | 3 | 4; section: number; label: string };
 export type Session = {
   id: string; title: string; course: string; departmentId: string; instructor: string; roomId: string;
-  day: number; start: number; end: number; type: "محاضرة" | "سكشن" | "معمل"; groupId?: string;
+  day: number; week?: 1 | 2; start: number; end: number; type: "محاضرة" | "سكشن" | "معمل"; groupId?: string;
   status?: "draft" | "submitted" | "approved" | "published"; submittedBy?: string; approvedBy?: string; note?: string;
 };
 export type ScheduleData = {

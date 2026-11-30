@@ -8,7 +8,7 @@ import { demoData } from "@/lib/demo-data";
 import type { ScheduleData } from "@/lib/types";
 import "./review.css";
 
-const days = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
+const days = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 export default function ApprovalsPage() {
   const router = useRouter(); const { data: session, isPending } = authClient.useSession();
   const [data, setData] = useState<ScheduleData>(demoData); const [message, setMessage] = useState("");

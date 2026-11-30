@@ -6,13 +6,14 @@ import type { Session } from "@supabase/supabase-js";
 import { ArrowLeft, BookOpen, CalendarDays, Clock3, DoorOpen, GraduationCap, LogOut, Mail, MapPin, Search, ShieldCheck, UserRound } from "lucide-react";
 
 type CampusUser = { id: string; name: string; email: string; campusRole: string; departmentId?: string; groupId?: string };
-type ClassSession = { id: string; title: string; course: string; type: string; day: number; start: number; end: number; roomId: string; instructor: string };
+type ClassSession = { id: string; title: string; course: string; type: string; day: number; week?: number; start: number; end: number; roomId: string; instructor: string };
 type Schedule = { semester: string; departments: { id: string; name: string }[]; groups: { id: string; label: string }[]; rooms: { id: string; name: string; building: string }[]; sessions: ClassSession[] };
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
 const supabase = createBrowserClient(url, key);
-const weekdays = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس"];
+const dayOrder = [6, 0, 1, 2, 3, 4, 5];
+const weekdays = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
 async function campusRequest(action: string, session: Session, extra: Record<string, unknown> = {}) {
   const response = await fetch(`${url}/functions/v1/campus-api`, {
@@ -34,6 +35,9 @@ export default function StudentPortal() {
   const [studentCode, setStudentCode] = useState("");
   const [search, setSearch] = useState("");
   const [day, setDay] = useState("all");
+  const [week, setWeek] = useState<1 | 2>(1);
+  useEffect(() => { if (window.localStorage.getItem("maw3ed-week") === "2") setWeek(2); }, []);
+  useEffect(() => { window.localStorage.setItem("maw3ed-week", String(week)); }, [week]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(true);
@@ -69,9 +73,9 @@ export default function StudentPortal() {
   }, [session]);
 
   const visible = useMemo(() => (schedule?.sessions ?? []).filter((item) =>
-    (day === "all" || item.day === Number(day)) &&
+    (!item.week || item.week === week) && (day === "all" || item.day === Number(day)) &&
     `${item.title} ${item.course} ${item.roomId} ${schedule?.rooms.find((room) => room.id === item.roomId)?.name ?? ""}`.toLowerCase().includes(search.toLowerCase()),
-  ), [schedule, day, search]);
+  ).sort((a, b) => dayOrder.indexOf(a.day) - dayOrder.indexOf(b.day) || a.start - b.start), [schedule, day, search, week]);
 
   async function claimCode(code: string, activeSession = session) {
     if (!activeSession) { setMessage("سجّل الدخول أولًا، ثم أدخل كود الطالب لربط الحساب."); return false; }
@@ -117,8 +121,8 @@ export default function StudentPortal() {
   if (profile && schedule) return <main className="portal" dir="rtl">
     <header className="topbar"><a className="brand" href="/"><span className="brand-icon"><CalendarDays size={20}/></span><b>مَوعد</b><i>بوابة الطالب</i></a><div className="topbar-campus"><span>كلية حلوان التكنولوجية الدولية</span><strong>{profile.name}</strong></div><button className="logout" onClick={signOut}><LogOut size={16}/> خروج</button></header>
     <section className="welcome"><div><span className="eyebrow">الجدول الدراسي · {schedule.semester}</span><h1>أهلًا {profile.name.split(" ")[0]}، يومك صار أوضح.</h1><p>{schedule.departments.find((item) => item.id === profile.departmentId)?.name} <span>·</span> {schedule.groups.find((item) => item.id === profile.groupId)?.label}</p></div><div className="welcome-icon"><GraduationCap size={30}/></div></section>
-    <section className="schedule-panel"><div className="panel-heading"><div><span className="eyebrow">مواعيدك المعتمدة</span><h2>جدول الأسبوع</h2></div><span className="class-count">{visible.length} موعد</span></div><div className="filters"><label className="search-field"><Search size={18}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن مادة أو كود أو قاعة"/></label><label className="day-select"><span>اليوم</span><select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">كل الأسبوع</option>{weekdays.map((name, i) => <option key={name} value={i}>{name}</option>)}</select></label></div>
-      {visible.length ? <div className="class-list">{visible.map((item) => { const room = schedule.rooms.find((candidate) => candidate.id === item.roomId); return <article className="class-card" key={item.id}><div className="class-day"><b>{weekdays[item.day]}</b><span><Clock3 size={14}/>{String(item.start).padStart(2,"0")}:00 – {String(item.end).padStart(2,"0")}:00</span></div><div className="class-info"><h3>{item.title}</h3><span>{item.course} <i>·</i> {item.type}</span></div><div className="class-room"><span className="room-mark"><DoorOpen size={17}/></span><div><b>{room?.name ?? item.roomId}</b><small>مبنى {room?.building ?? "—"}</small></div></div><div className="class-teacher">{item.instructor}</div></article>; })}</div> : <div className="empty-state"><BookOpen size={25}/><b>لا توجد مواعيد منشورة لهذا الاختيار</b><span>سيظهر جدولك هنا فور اعتماد مواعيد مجموعتك.</span></div>}
+    <section className="schedule-panel"><div className="panel-heading"><div><span className="eyebrow">مواعيدك المعتمدة</span><h2>جدول الأسبوع</h2></div><span className="class-count">{visible.length} موعد</span></div><div className="filters"><div className="week-toggle" role="group" aria-label="الأسبوع"><button type="button" className={week === 1 ? "on" : ""} onClick={() => setWeek(1)}>الأسبوع الأول</button><button type="button" className={week === 2 ? "on" : ""} onClick={() => setWeek(2)}>الأسبوع الثاني</button></div><label className="search-field"><Search size={18}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن مادة أو كود أو قاعة"/></label><label className="day-select"><span>اليوم</span><select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">كل الأسبوع</option>{dayOrder.map((i) => <option key={i} value={i}>{weekdays[i]}</option>)}</select></label></div>
+      {visible.length ? <div className="class-list">{visible.map((item) => { const room = schedule.rooms.find((candidate) => candidate.id === item.roomId); return <article className="class-card" key={item.id}><div className="class-day"><b>{weekdays[item.day]}</b><span><Clock3 size={14}/>{String(item.start).padStart(2,"0")}:00 – {String(item.end).padStart(2,"0")}:00</span></div><div className="class-info"><h3>{item.title}</h3><span>{item.course} <i>·</i> {item.type}{item.week ? ` · أسبوع ${item.week}` : ""}</span></div><div className="class-room"><span className="room-mark"><DoorOpen size={17}/></span><div><b>{room?.name ?? item.roomId}</b><small>مبنى {room?.building ?? "—"}</small></div></div><div className="class-teacher">{item.instructor}</div></article>; })}</div> : <div className="empty-state"><BookOpen size={25}/><b>لا توجد مواعيد منشورة لهذا الاختيار</b><span>سيظهر جدولك هنا فور اعتماد مواعيد مجموعتك.</span></div>}
     </section><footer className="portal-footer"><ShieldCheck size={15}/> يعرض هذا الحساب المواعيد المنشورة لمجموعتك فقط.</footer>
   </main>;
 
