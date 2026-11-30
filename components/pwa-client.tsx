@@ -27,7 +27,7 @@ export default function PwaClient() {
       await installPrompt.userChoice;
       setInstallPrompt(null);
     }}
-    style={{ position: "fixed", zIndex: 1000, insetInlineStart: 16, bottom: 16, border: 0, borderRadius: 999, padding: "11px 16px", background: "#315f57", color: "#fff", font: "inherit", fontSize: 13, fontWeight: 700, boxShadow: "0 8px 24px #173d3226", cursor: "pointer" }}
+    style={{ position: "fixed", zIndex: 1000, insetInlineEnd: 16, bottom: 16, border: 0, borderRadius: 999, padding: "11px 16px", background: "#315f57", color: "#fff", font: "inherit", fontSize: 13, fontWeight: 700, boxShadow: "0 8px 24px #173d3226", cursor: "pointer" }}
   >تثبيت تطبيق مَوعد</button>;
 }
 

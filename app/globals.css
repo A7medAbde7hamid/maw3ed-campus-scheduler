@@ -20,3 +20,5 @@
 .admin-create{display:flex;align-items:center;justify-content:center;gap:7px;height:38px;margin:0 0 8px;border-radius:9px;background:#32675f;color:#fff;font-size:12px;font-weight:600;text-decoration:none}.admin-create:hover{background:#285950}.admin-create span{font-size:16px;line-height:1}.admin-create-top{margin:0;padding:0 14px;font-size:11px;white-space:nowrap}.admin-box{padding-bottom:4px}@media(max-width:900px){.admin-create-top{display:none}}
 
 .nav-item{text-decoration:none}a.nav-item:hover{background:#f7f8f8}.admin-nav{margin-top:4px}
+
+.sidebar{overflow-y:auto;overscroll-behavior:contain;padding-bottom:24px}.sidebar>*{flex-shrink:0}
