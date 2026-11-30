@@ -3,7 +3,7 @@ export type Room = {
   id: string; name: string; building: string; capacity?: number; state: "available" | "maintenance"; note?: string;
   maintenance?: { id: string; startDate: string; endDate: string; reason: string; recordedBy: string }[];
 };
-export type StudyGroup = { id: string; departmentId: string; year: 1 | 2 | 3 | 4; section: number; label: string };
+export type StudyGroup = { id: string; departmentId: string; year: 1 | 2 | 3 | 4; section: number; bigGroup?: number; label: string };
 export type Session = {
   id: string; title: string; course: string; departmentId: string; instructor: string; roomId: string;
   day: number; week?: 1 | 2; start: number; end: number; type: "محاضرة" | "سكشن" | "معمل"; groupId?: string;

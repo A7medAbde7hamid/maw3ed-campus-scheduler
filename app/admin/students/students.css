@@ -1,0 +1,17 @@
+.students-page{min-height:100vh;padding:28px clamp(16px,4vw,56px);background:#f3f6f2;color:#23332e;font-family:Arial,"Segoe UI",sans-serif}
+.students-head{display:flex;justify-content:space-between;align-items:flex-end;gap:18px;flex-wrap:wrap;margin-bottom:18px}
+.students-kicker{display:inline-flex;gap:6px;align-items:center;font-size:11px;color:#9a5b2c;background:#fff4e8;border:1px solid #f0dcc4;border-radius:20px;padding:4px 10px}
+.students-head h1{display:flex;gap:10px;align-items:center;margin:10px 0 4px;font-size:26px}
+.students-head p{margin:0;color:#7a877f;font-size:12px}
+.students-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.students-actions input{height:40px;padding:0 12px;border:1px solid #dfe6df;border-radius:9px;min-width:220px;font:inherit;font-size:12px}
+.students-actions button{display:flex;gap:7px;align-items:center;height:40px;padding:0 14px;border:0;border-radius:9px;background:#285b50;color:#fff;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.students-actions button.secondary{background:#fff;color:#285b50;border:1px solid #cddbd2}
+.students-actions a{color:#285b50;font-size:12px}
+.students-wrap{overflow:auto;background:#fff;border:1px solid #e3e9e3;border-radius:14px}
+.students-table{width:100%;border-collapse:collapse;font-size:12px}
+.students-table th{background:#eef4ee;color:#46594f;text-align:right;padding:10px 12px;white-space:nowrap}
+.students-table td{padding:10px 12px;border-top:1px solid #edf1ed;text-align:right}
+.students-empty{text-align:center!important;color:#7a877f;padding:30px!important}
+.print-title{display:none}
+@media print{@page{size:A4 landscape;margin:12mm}.no-print{display:none!important}.students-page{padding:0;background:#fff}.print-title{display:block;font-size:16px;font-weight:700;margin-bottom:10px}.students-wrap{border:0;overflow:visible}.students-table{font-size:10px}.students-table th,.students-table td{border:1px solid #ccc;padding:5px 6px}.students-table th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr{break-inside:avoid}}

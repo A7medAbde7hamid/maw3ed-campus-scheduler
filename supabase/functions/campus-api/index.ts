@@ -143,6 +143,55 @@ async function handler(request: Request): Promise<Response> {
     return reply({ ok, storage: ok ? "supabase" : "unavailable" }, ok ? 200 : 503);
   }
 
+  if (action === "registration-options") {
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الكلية غير متاحة الآن." }, 503);
+    return reply({
+      departments: current.schedule.departments.map((d: any) => ({ id: d.id, name: d.name })),
+      groups: current.schedule.groups.map((g: any) => ({ id: g.id, departmentId: g.departmentId, year: g.year, section: g.section, bigGroup: g.bigGroup ?? null, label: g.label })),
+    });
+  }
+
+  if (action === "student-register") {
+    const fullName = typeof body.fullName === "string" ? body.fullName.trim().replace(/\s+/g, " ") : "";
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const nationalId = typeof body.nationalId === "string" ? body.nationalId.trim() : "";
+    const studentCode = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
+    const departmentId = typeof body.departmentId === "string" ? body.departmentId : "";
+    const groupId = typeof body.groupId === "string" ? body.groupId : "";
+    if (fullName.split(" ").length < 3 || fullName.length > 120) return reply({ error: "اكتب الاسم الثلاثي كاملًا (٣ أسماء على الأقل)." }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply({ error: "اكتب بريدًا إلكترونيًا صحيحًا." }, 400);
+    if (password.length < 12 || password.length > 128) return reply({ error: "كلمة المرور ١٢ حرفًا على الأقل." }, 400);
+    if (!/^\d{14}$/.test(nationalId)) return reply({ error: "الرقم القومي يتكون من ١٤ رقمًا." }, 400);
+    if (!/^\d{7}$/.test(studentCode)) return reply({ error: "أدخل كود الطالب المكوّن من ٧ أرقام." }, 400);
+    const { data: setup } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).maybeSingle();
+    if (!setup?.initialized) return reply({ error: "النظام لم تكتمل تهيئته بعد." }, 503);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الكلية غير متاحة الآن." }, 503);
+    const group = current.schedule.groups.find((item: any) => item.id === groupId);
+    if (!group || group.departmentId !== departmentId) return reply({ error: "اختر قسمًا وفرقة وسكشن متطابقين." }, 400);
+    const codeError = "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى.";
+    const { data: registry } = await admin.from("campus_student_registry").select("department_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
+    if (!registry || registry.department_id !== departmentId) return reply({ error: codeError }, 400);
+    const { data: dupId } = await admin.from("campus_student_private").select("user_id").eq("national_id", nationalId).maybeSingle();
+    if (dupId) return reply({ error: "هذا الرقم القومي مسجل بالفعل." }, 409);
+    const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
+    if (createError || !created.user) return reply({ error: /already|registered|exists/i.test(createError?.message ?? "") ? "هذا البريد مسجل بالفعل. سجّل الدخول." : "تعذر إنشاء الحساب. تأكد من البيانات وحاول مرة أخرى." }, 400);
+    const userId = created.user.id;
+    const rollback = async () => {
+      await admin.from("campus_student_registry").update({ claimed_by: null, registered_at: null }).eq("student_code", studentCode).eq("claimed_by", userId);
+      await admin.auth.admin.deleteUser(userId);
+    };
+    const { data: claim } = await admin.from("campus_student_registry").update({ claimed_by: userId, registered_at: new Date().toISOString() }).eq("student_code", studentCode).is("claimed_by", null).select("student_code").maybeSingle();
+    if (!claim) { await admin.auth.admin.deleteUser(userId); return reply({ error: codeError }, 409); }
+    const { error: profileError } = await admin.from("campus_profiles").insert({ id: userId, email, display_name: fullName, campus_role: "student", department_id: departmentId, group_id: groupId, active: true });
+    if (profileError) { await rollback(); return reply({ error: "تعذر إكمال التسجيل. حاول مرة أخرى." }, 409); }
+    const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id: nationalId, student_code: studentCode });
+    if (privateError) { await rollback(); return reply({ error: privateError.code === "23505" ? "هذا الرقم القومي مسجل بالفعل." : "تعذر إكمال التسجيل. حاول مرة أخرى." }, 409); }
+    return reply({ created: true }, 201);
+  }
+
   const auth = await authenticatedUser(request);
   if (!("authUser" in auth)) return reply({ error: auth.error }, auth.status);
   const { authUser, profile } = auth;
@@ -207,6 +256,25 @@ async function handler(request: Request): Promise<Response> {
     if (profilesError || usersError) return reply({ error: "تعذر تحميل الحسابات." }, 500);
     const users = new Map(userList.users.map((item) => [item.id, item]));
     return reply((profiles ?? []).map((item) => ({ id: item.id, name: item.display_name, email: item.email, campusRole: item.campus_role, departmentId: item.department_id, groupId: item.group_id, active: item.active, createdAt: item.created_at, emailConfirmed: !!users.get(item.id)?.email_confirmed_at })));
+  }
+
+  if (action === "students-list") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
+    const [{ data: students, error: studentsError }, { data: privates }, { data: registry }] = await Promise.all([
+      admin.from("campus_profiles").select("id,email,display_name,department_id,group_id,created_at").eq("campus_role", "student").order("created_at", { ascending: false }),
+      admin.from("campus_student_private").select("user_id,national_id,student_code"),
+      admin.from("campus_student_registry").select("claimed_by,student_code"),
+    ]);
+    if (studentsError) return reply({ error: "تعذر تحميل الطلاب." }, 500);
+    const priv = new Map((privates ?? []).map((row: any) => [row.user_id, row]));
+    const codes = new Map((registry ?? []).filter((row: any) => row.claimed_by).map((row: any) => [row.claimed_by, row.student_code]));
+    return reply((students ?? []).map((row: any) => {
+      const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
+      const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
+      return { id: row.id, name: row.display_name, email: row.email, nationalId: priv.get(row.id)?.national_id ?? "", studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", department: department?.name ?? row.department_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, registeredAt: row.created_at };
+    }));
   }
 
   if (action === "account-create") {
