@@ -10,9 +10,9 @@ export function weeksOverlap(a: Session, b: Session): boolean {
   return !a.week || !b.week || a.week === b.week;
 }
 
-// The same class listed once per group (a lecture shared by several groups) is not a clash with itself.
+// The same class listed once per group (a lecture or section shared by several groups: same course, instructor, room and time) is not a clash with itself.
 export function sameClass(a: Session, b: Session): boolean {
-  return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end && (a.week ?? 0) === (b.week ?? 0);
+  return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end;
 }
 
 export function timesOverlap(a: Session, b: Session): boolean {

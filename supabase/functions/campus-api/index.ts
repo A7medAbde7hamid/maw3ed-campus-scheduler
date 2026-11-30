@@ -51,7 +51,7 @@ function weeksOverlap(a: Slot, b: Slot) {
   return !a.week || !b.week || a.week === b.week;
 }
 function sameClass(a: Slot, b: Slot) {
-  return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end && (a.week ?? 0) === (b.week ?? 0);
+  return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end;
 }
 function timesOverlap(a: Slot, b: Slot) {
   return a.day === b.day && weeksOverlap(a, b) && a.start < b.end && a.end > b.start;

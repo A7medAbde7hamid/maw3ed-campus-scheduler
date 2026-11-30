@@ -14,3 +14,5 @@
 .group-pick{display:inline-flex;align-items:center;gap:8px;font-size:11px;color:#6b707c}
 .group-pick select{border:1px solid #e3e5ea;border-radius:8px;padding:6px 8px;background:#fff;font-size:11px}
 .session-block strong{font-size:11px;line-height:1.25}.session-block span{font-size:10px}
+
+.workspace{cursor:default}.top-actions{position:relative}.avatar-menu{position:relative}.top-avatar{border:0;cursor:pointer}.avatar-popover{position:absolute;top:calc(100% + 8px);left:0;min-width:200px;background:#fff;border:1px solid #e6e8ec;border-radius:12px;box-shadow:0 12px 30px #1a1d2420;padding:12px;display:grid;gap:4px;z-index:50;text-align:right}.avatar-popover strong{font-size:13px}.avatar-popover span{font-size:11px;color:#8a8f9b;margin-bottom:6px}.avatar-popover button{display:flex;align-items:center;gap:8px;border:0;background:#f4f5f7;border-radius:8px;padding:8px 10px;font-size:12px}
