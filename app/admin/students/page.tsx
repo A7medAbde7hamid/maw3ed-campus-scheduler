@@ -7,7 +7,7 @@ import { authClient } from "@/lib/auth-client";
 import "../../login/login.css";
 import "./students.css";
 
-type Student = { id: string; name: string; email: string; nationalId: string; studentCode: string; department: string; year: number | null; section: number | null; bigGroup: number | null; registeredAt: string };
+type Student = { id: string; name: string; email: string; nationalId?: string; nationalIdMasked?: string; studentCode: string; department: string; year: number | null; section: number | null; bigGroup: number | null; registeredAt: string };
 const yearNames: Record<number, string> = { 1: "الأولى", 2: "الثانية", 3: "الثالثة", 4: "الرابعة" };
 
 export default function StudentsAdminPage() {
@@ -19,11 +19,22 @@ export default function StudentsAdminPage() {
     if (user?.campusRole !== "system_admin") return;
     fetch("/api/admin/students", { cache: "no-store" }).then(async (r) => { if (!r.ok) { setError("تعذر تحميل الطلاب."); return; } setStudents(await r.json()); }).catch(() => setError("تعذر الاتصال."));
   }, [user?.campusRole]);
-  const rows = useMemo(() => (students ?? []).filter((s) => `${s.name} ${s.email} ${s.studentCode} ${s.nationalId} ${s.department}`.toLowerCase().includes(query.toLowerCase())), [students, query]);
-  function exportCsv() {
+  const rows = useMemo(() => (students ?? []).filter((s) => `${s.name} ${s.email} ${s.studentCode} ${s.department}`.toLowerCase().includes(query.toLowerCase())), [students, query]);
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  async function reveal(id: string) {
+    if (revealed[id]) { setRevealed(({ [id]: _drop, ...rest }) => rest); return; }
+    const r = await fetch("/api/admin/students/reveal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+    if (r.ok) { const d = await r.json(); setRevealed((prev) => ({ ...prev, [id]: d.nationalId })); setTimeout(() => setRevealed(({ [id]: _drop, ...rest }) => rest), 30000); }
+  }
+  // Neutralise spreadsheet formulas: cells starting with = + - @ tab or CR get a leading apostrophe.
+  const safe = (v: unknown) => { const t = String(v ?? ""); return /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; };
+  async function exportCsv() {
+    const r = await fetch("/api/admin/students", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ full: true }) });
+    if (!r.ok) { setError("تعذر التصدير."); return; }
+    const all: Student[] = await r.json(); const ids = new Set(rows.map((x) => x.id));
     const head = ["الاسم", "البريد", "الرقم القومي", "كود الطالب", "القسم", "الفرقة", "المجموعة الكبيرة", "السكشن", "تاريخ التسجيل"];
-    const cell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const body = rows.map((s) => [s.name, s.email, `'${s.nationalId}`, s.studentCode, s.department, s.year ? yearNames[s.year] : "", s.bigGroup ?? "", s.section ?? "", s.registeredAt.slice(0, 10)].map(cell).join(","));
+    const cell = (v: unknown) => `"${safe(v).replace(/"/g, '""')}"`;
+    const body = all.filter((x) => ids.has(x.id)).map((s) => [s.name, s.email, s.nationalId ? `'${s.nationalId}` : "", s.studentCode, s.department, s.year ? yearNames[s.year] : "", s.bigGroup ?? "", s.section ?? "", s.registeredAt.slice(0, 10)].map(cell).join(","));
     const blob = new Blob(["\ufeff" + [head.map(cell).join(","), ...body].join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "maw3ed-students.csv"; a.click(); URL.revokeObjectURL(a.href);
   }
@@ -34,7 +45,7 @@ export default function StudentsAdminPage() {
     <div className="print-title">مَوعد · الطلاب المسجلون · {new Date().toLocaleDateString("ar-EG")}</div>
     {error && <p className="login-message">{error}</p>}
     <div className="students-wrap"><table className="students-table"><thead><tr><th>#</th><th>الاسم</th><th>البريد</th><th>الرقم القومي</th><th>كود الطالب</th><th>القسم</th><th>الفرقة</th><th>المجموعة الكبيرة</th><th>السكشن</th></tr></thead><tbody>
-      {rows.map((s, i) => <tr key={s.id}><td>{i + 1}</td><td>{s.name}</td><td dir="ltr">{s.email}</td><td dir="ltr">{s.nationalId || "—"}</td><td dir="ltr">{s.studentCode || "—"}</td><td>{s.department}</td><td>{s.year ? yearNames[s.year] : "—"}</td><td>{s.bigGroup ?? "—"}</td><td>{s.section ?? "—"}</td></tr>)}
+      {rows.map((s, i) => <tr key={s.id}><td>{i + 1}</td><td>{s.name}</td><td dir="ltr">{s.email}</td><td dir="ltr">{s.nationalIdMasked ? <>{revealed[s.id] ?? s.nationalIdMasked} <button type="button" className="no-print" onClick={() => reveal(s.id)} aria-label="إظهار أو إخفاء الرقم القومي">{revealed[s.id] ? "إخفاء" : "إظهار"}</button></> : "—"}</td><td dir="ltr">{s.studentCode || "—"}</td><td>{s.department}</td><td>{s.year ? yearNames[s.year] : "—"}</td><td>{s.bigGroup ?? "—"}</td><td>{s.section ?? "—"}</td></tr>)}
       {students && !rows.length && <tr><td colSpan={9} className="students-empty">لا يوجد طلاب مسجلون بعد.</td></tr>}
     </tbody></table></div>
   </main>;

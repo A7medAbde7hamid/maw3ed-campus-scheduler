@@ -20,6 +20,69 @@ type Role = "system_admin" | "department_head" | "schedule_coordinator" | "stude
 type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean };
 type Schedule = typeof demoData;
 
+const encoder = new TextEncoder();
+let cryptoKeys: { aes: CryptoKey; hmac: CryptoKey } | null = null;
+async function keys() {
+  if (cryptoKeys) return cryptoKeys;
+  const raw = Deno.env.get("NATIONAL_ID_KEY");
+  if (!raw) throw new Error("NATIONAL_ID_KEY missing");
+  const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+  cryptoKeys = {
+    aes: await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]),
+    hmac: await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
+  };
+  return cryptoKeys;
+}
+const b64 = (buffer: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
+async function encryptId(value: string) {
+  const { aes } = await keys();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, encoder.encode(value));
+  return `${b64(iv)}.${b64(cipher)}`;
+}
+async function decryptId(value?: string | null) {
+  if (!value) return "";
+  try {
+    const { aes } = await keys();
+    const [iv, data] = value.split(".");
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: Uint8Array.from(atob(iv), (c) => c.charCodeAt(0)) }, aes, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    return new TextDecoder().decode(plain);
+  } catch { return ""; }
+}
+async function hashId(value: string) {
+  const { hmac } = await keys();
+  return b64(await crypto.subtle.sign("HMAC", hmac, encoder.encode(value)));
+}
+function validNationalId(id: string) {
+  if (!/^[23]\d{13}$/.test(id)) return false;
+  const year = (id[0] === "2" ? 1900 : 2000) + Number(id.slice(1, 3));
+  const month = Number(id.slice(3, 5)); const day = Number(id.slice(5, 7));
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date > new Date()) return false;
+  return ["01","02","03","04","11","12","13","14","15","16","17","18","19","21","22","23","24","25","26","27","28","29","31","32","33","34","35","88"].includes(id.slice(7, 9));
+}
+function clientIp(request: Request) {
+  return request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+}
+async function rateLimited(bucket: string, max: number, windowSeconds: number) {
+  const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
+  const { count, error } = await admin.from("campus_rate_limit").select("id", { count: "exact", head: true }).eq("bucket", bucket).gte("created_at", since);
+  if (error) return false;
+  if ((count ?? 0) >= max) return true;
+  await admin.from("campus_rate_limit").insert({ bucket });
+  if (Math.random() < 0.02) await admin.from("campus_rate_limit").delete().lt("created_at", new Date(Date.now() - 86400000).toISOString());
+  return false;
+}
+async function recentCount(bucket: string, windowSeconds: number) {
+  const { count } = await admin.from("campus_rate_limit").select("id", { count: "exact", head: true }).eq("bucket", bucket).gte("created_at", new Date(Date.now() - windowSeconds * 1000).toISOString());
+  return count ?? 0;
+}
+async function audit(actor: string | null, action: string, target?: string) {
+  await admin.from("campus_audit_log").insert({ actor, action, target: target ?? null });
+}
+const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+const tooMany = () => reply({ error: "محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى." }, 429);
+
 function reply(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 }
@@ -93,8 +156,8 @@ async function ensureScheduleSeed() {
 }
 
 async function readSchedule() {
-  await ensureScheduleSeed();
-  const { data, error } = await admin.from("campus_schedule").select("data,version").eq("id", "current").single();
+  let { data, error } = await admin.from("campus_schedule").select("data,version").eq("id", "current").maybeSingle();
+  if (!data && !error) { await ensureScheduleSeed(); ({ data, error } = await admin.from("campus_schedule").select("data,version").eq("id", "current").maybeSingle()); }
   if (error || !data) return null;
   return { schedule: data.data as Schedule, version: Number(data.version ?? 1) };
 }
@@ -110,13 +173,14 @@ async function saveSchedule(userId: string, currentVersion: number, data: Schedu
 function validateSchedule(payload: any): string | null {
   if (!payload || !Array.isArray(payload.rooms) || !Array.isArray(payload.sessions) || !Array.isArray(payload.departments) || !Array.isArray(payload.groups)) return "بيانات الجدول غير مكتملة.";
   const ids = new Set<string>();
+  if (payload.sessions.length > 3000 || payload.rooms.length > 500) return "حجم البيانات أكبر من المسموح.";
   for (const session of payload.sessions) {
     if (!session.id || ids.has(session.id)) return "يوجد رقم موعد مفقود أو مكرر.";
     ids.add(session.id);
     const roomExists = payload.rooms.some((room: any) => room.id === session.roomId);
     const departmentExists = payload.departments.some((department: any) => department.id === session.departmentId);
     const group = payload.groups.find((candidate: any) => candidate.id === session.groupId);
-    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isFinite(session.start) || !Number.isFinite(session.end) || session.start < 8 || session.end > 22 || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
+    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isInteger(session.start) || !Number.isInteger(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < 8 || session.end > 22 || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
   }
   return null;
 }
@@ -134,7 +198,6 @@ async function handler(request: Request): Promise<Response> {
     return reply({ initialized: data.initialized });
   }
   if (action === "health") {
-    await ensureScheduleSeed().catch(() => undefined);
     const [schedule, setup] = await Promise.all([
       admin.from("campus_schedule").select("id").eq("id", "current").maybeSingle(),
       admin.from("campus_setup_state").select("id").eq("id", 1).maybeSingle(),
@@ -144,11 +207,15 @@ async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "registration-options") {
+    if (await rateLimited(`opts:${clientIp(request)}`, 60, 600)) return tooMany();
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الكلية غير متاحة الآن." }, 503);
+    const { data: covered } = await admin.from("campus_student_registry").select("department_id,group_id").limit(5000);
+    const coveredGroups = new Set((covered ?? []).map((row: any) => row.group_id));
+    const coveredDepartments = new Set((covered ?? []).map((row: any) => row.department_id));
     return reply({
-      departments: current.schedule.departments.map((d: any) => ({ id: d.id, name: d.name })),
-      groups: current.schedule.groups.map((g: any) => ({ id: g.id, departmentId: g.departmentId, year: g.year, section: g.section, bigGroup: g.bigGroup ?? null, label: g.label })),
+      departments: current.schedule.departments.filter((d: any) => coveredDepartments.has(d.id)).map((d: any) => ({ id: d.id, name: d.name })),
+      groups: current.schedule.groups.filter((g: any) => coveredGroups.has(g.id)).map((g: any) => ({ id: g.id, departmentId: g.departmentId, year: g.year, section: g.section, bigGroup: g.bigGroup ?? null, label: g.label })),
     });
   }
 
@@ -158,26 +225,30 @@ async function handler(request: Request): Promise<Response> {
     const password = typeof body.password === "string" ? body.password : "";
     const nationalId = typeof body.nationalId === "string" ? body.nationalId.trim() : "";
     const studentCode = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
-    const departmentId = typeof body.departmentId === "string" ? body.departmentId : "";
-    const groupId = typeof body.groupId === "string" ? body.groupId : "";
+    const ip = clientIp(request);
+    if (await rateLimited(`reg-ip:${ip}`, 20, 900) || await rateLimited("reg-all", 400, 3600)) return tooMany();
     if (fullName.split(" ").length < 3 || fullName.length > 120) return reply({ error: "اكتب الاسم الثلاثي كاملًا (٣ أسماء على الأقل)." }, 400);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply({ error: "اكتب بريدًا إلكترونيًا صحيحًا." }, 400);
     if (password.length < 12 || password.length > 128) return reply({ error: "كلمة المرور ١٢ حرفًا على الأقل." }, 400);
-    if (!/^\d{14}$/.test(nationalId)) return reply({ error: "الرقم القومي يتكون من ١٤ رقمًا." }, 400);
+    if (!validNationalId(nationalId)) return reply({ error: "الرقم القومي غير صحيح. تأكد من الأرقام الـ١٤." }, 400);
     if (!/^\d{7}$/.test(studentCode)) return reply({ error: "أدخل كود الطالب المكوّن من ٧ أرقام." }, 400);
     const { data: setup } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).maybeSingle();
     if (!setup?.initialized) return reply({ error: "النظام لم تكتمل تهيئته بعد." }, 503);
-    const current = await readSchedule();
-    if (!current) return reply({ error: "بيانات الكلية غير متاحة الآن." }, 503);
-    const group = current.schedule.groups.find((item: any) => item.id === groupId);
-    if (!group || group.departmentId !== departmentId) return reply({ error: "اختر قسمًا وفرقة وسكشن متطابقين." }, 400);
     const codeError = "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى.";
-    const { data: registry } = await admin.from("campus_student_registry").select("department_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
-    if (!registry || registry.department_id !== departmentId) return reply({ error: codeError }, 400);
-    const { data: dupId } = await admin.from("campus_student_private").select("user_id").eq("national_id", nationalId).maybeSingle();
-    if (dupId) return reply({ error: "هذا الرقم القومي مسجل بالفعل." }, 409);
+    const genericError = "تعذر إكمال التسجيل. تأكد من بياناتك، وإن كان لديك حساب بالفعل فسجّل الدخول.";
+    if (await recentCount(`regfail:${ip}`, 3600) >= 6 || await recentCount("regfail-all", 3600) >= 200) return tooMany();
+    // Department and section come from the registry row, never from the form.
+    const { data: registry } = await admin.from("campus_student_registry").select("department_id,group_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
+    if (!registry || !registry.group_id) {
+      await admin.from("campus_rate_limit").insert([{ bucket: `regfail:${ip}` }, { bucket: "regfail-all" }]);
+      return reply({ error: codeError }, 400);
+    }
+    const departmentId = registry.department_id as string; const groupId = registry.group_id as string;
+    const idHash = await hashId(nationalId);
+    const { data: dupId } = await admin.from("campus_student_private").select("user_id").eq("national_id_hash", idHash).maybeSingle();
+    if (dupId) return reply({ error: genericError }, 400);
     const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: fullName } });
-    if (createError || !created.user) return reply({ error: /already|registered|exists/i.test(createError?.message ?? "") ? "هذا البريد مسجل بالفعل. سجّل الدخول." : "تعذر إنشاء الحساب. تأكد من البيانات وحاول مرة أخرى." }, 400);
+    if (createError || !created.user) return reply({ error: genericError }, 400 );
     const userId = created.user.id;
     const rollback = async () => {
       await admin.from("campus_student_registry").update({ claimed_by: null, registered_at: null }).eq("student_code", studentCode).eq("claimed_by", userId);
@@ -186,9 +257,9 @@ async function handler(request: Request): Promise<Response> {
     const { data: claim } = await admin.from("campus_student_registry").update({ claimed_by: userId, registered_at: new Date().toISOString() }).eq("student_code", studentCode).is("claimed_by", null).select("student_code").maybeSingle();
     if (!claim) { await admin.auth.admin.deleteUser(userId); return reply({ error: codeError }, 409); }
     const { error: profileError } = await admin.from("campus_profiles").insert({ id: userId, email, display_name: fullName, campus_role: "student", department_id: departmentId, group_id: groupId, active: true });
-    if (profileError) { await rollback(); return reply({ error: "تعذر إكمال التسجيل. حاول مرة أخرى." }, 409); }
-    const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id: nationalId, student_code: studentCode });
-    if (privateError) { await rollback(); return reply({ error: privateError.code === "23505" ? "هذا الرقم القومي مسجل بالفعل." : "تعذر إكمال التسجيل. حاول مرة أخرى." }, 409); }
+    if (profileError) { await rollback(); return reply({ error: genericError }, 409); }
+    const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id_enc: await encryptId(nationalId), national_id_hash: idHash, student_code: studentCode });
+    if (privateError) { await rollback(); return reply({ error: genericError }, 409); }
     return reply({ created: true }, 201);
   }
 
@@ -216,6 +287,7 @@ async function handler(request: Request): Promise<Response> {
   if (action === "student-claim") {
     if (profile) return reply({ error: "هذا الحساب مرتبط بالفعل بنظام الكلية." }, 409);
     if (!authUser.email_confirmed_at) return reply({ error: "أكد بريدك الإلكتروني قبل ربط الكود." }, 403);
+    if (await rateLimited(`claim:${authUser.id}`, 5, 900) || await rateLimited(`claim-ip:${clientIp(request)}`, 10, 900)) return tooMany();
     const studentCode = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
     if (!/^\d{7}$/.test(studentCode)) return reply({ error: "أدخل كود الطالب المكوّن من ٧ أرقام." }, 400);
     const { data: setup } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).maybeSingle();
@@ -264,24 +336,53 @@ async function handler(request: Request): Promise<Response> {
     if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
     const [{ data: students, error: studentsError }, { data: privates }, { data: registry }] = await Promise.all([
       admin.from("campus_profiles").select("id,email,display_name,department_id,group_id,created_at").eq("campus_role", "student").order("created_at", { ascending: false }),
-      admin.from("campus_student_private").select("user_id,national_id,student_code"),
+      admin.from("campus_student_private").select("user_id,national_id_enc,student_code"),
       admin.from("campus_student_registry").select("claimed_by,student_code"),
     ]);
     if (studentsError) return reply({ error: "تعذر تحميل الطلاب." }, 500);
     const priv = new Map((privates ?? []).map((row: any) => [row.user_id, row]));
     const codes = new Map((registry ?? []).filter((row: any) => row.claimed_by).map((row: any) => [row.claimed_by, row.student_code]));
-    return reply((students ?? []).map((row: any) => {
+    const full = body.full === true;
+    if (full) await audit(authUser.id, "students-export", `${students?.length ?? 0} rows`);
+    const decrypted = new Map<string, string>();
+    for (const row of privates ?? []) decrypted.set((row as any).user_id, await decryptId((row as any).national_id_enc));
+    return reply((await Promise.all((students ?? []).map(async (row: any) => {
       const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
       const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
-      return { id: row.id, name: row.display_name, email: row.email, nationalId: priv.get(row.id)?.national_id ?? "", studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", department: department?.name ?? row.department_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, registeredAt: row.created_at };
-    }));
+      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, nationalIdMasked: decrypted.get(row.id) ? `**********${decrypted.get(row.id)!.slice(-4)}` : "", studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", department: department?.name ?? row.department_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, registeredAt: row.created_at };
+    }))));
+  }
+
+  if (action === "students-reveal") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    const { data } = await admin.from("campus_student_private").select("national_id_enc").eq("user_id", id).maybeSingle();
+    if (!data) return reply({ error: "غير موجود." }, 404);
+    await audit(authUser.id, "national-id-reveal", id);
+    return reply({ nationalId: await decryptId((data as any).national_id_enc) });
+  }
+
+  if (action === "maintenance-delete") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "ليس لديك صلاحية." }, 403);
+    const roomId = typeof body.roomId === "string" ? body.roomId : ""; const recordId = typeof body.recordId === "string" ? body.recordId : "";
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const room = current.schedule.rooms.find((item) => item.id === roomId) as any;
+    if (!room?.maintenance?.some((record: any) => record.id === recordId)) return reply({ error: "سجل الصيانة غير موجود." }, 404);
+    const maintenance = room.maintenance.filter((record: any) => record.id !== recordId);
+    const today = cairoToday();
+    const updatedRoom = { ...room, maintenance, state: maintenance.some((m: any) => m.startDate <= today && m.endDate >= today) ? "maintenance" : "available" };
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule);
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    await audit(authUser.id, "maintenance-delete", `${roomId}:${recordId}`);
+    return reply({ saved: true });
   }
 
   if (action === "account-create") {
     if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
     const { name, email, password, campusRole, departmentId, groupId } = body;
     const allowed: Role[] = ["system_admin", "department_head", "schedule_coordinator", "student"];
-    if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !email.includes("@") || typeof password !== "string" || password.length < 12 || !allowed.includes(campusRole)) return reply({ error: "أدخل الاسم والبريد وكلمة مرور من ١٢ حرفًا واختر دورًا صحيحًا." }, 400);
+    if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || name.length > 120 || typeof password !== "string" || password.length < 12 || !allowed.includes(campusRole)) return reply({ error: "أدخل الاسم والبريد وكلمة مرور من ١٢ حرفًا واختر دورًا صحيحًا." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
     if (["department_head", "schedule_coordinator"].includes(campusRole) && !current.schedule.departments.some((department) => department.id === departmentId)) return reply({ error: "اختر قسمًا صحيحًا لهذا الدور." }, 400);
@@ -295,21 +396,27 @@ async function handler(request: Request): Promise<Response> {
     }
     const normalizedEmail = email.trim().toLowerCase();
     const { data: created, error: createError } = await admin.auth.admin.createUser({ email: normalizedEmail, password, email_confirm: true, user_metadata: { full_name: name.trim() } });
-    if (createError || !created.user) return reply({ error: createError?.message ?? "تعذر إنشاء الحساب." }, 400);
+    if (createError || !created.user) return reply({ error: /already|registered|exists/i.test(createError?.message ?? "") ? "هذا البريد مسجل بالفعل." : "تعذر إنشاء الحساب. تأكد من البيانات." }, 400);
     const { error: profileError } = await admin.from("campus_profiles").insert({ id: created.user.id, email: normalizedEmail, display_name: name.trim(), campus_role: campusRole, department_id: departmentId ?? null, group_id: groupId ?? null, active: true });
     if (profileError) {
       await admin.auth.admin.deleteUser(created.user.id);
       return reply({ error: profileError.code === "23505" ? "هذا الدور مسجل بالفعل لهذا القسم." : "تعذر حفظ صلاحية الحساب." }, 409);
     }
+    await audit(authUser.id, "account-create", `${normalizedEmail}:${campusRole}`);
     return reply({ created: true, user: { id: created.user.id, name: name.trim(), email: normalizedEmail, campusRole, departmentId: departmentId ?? null, groupId: groupId ?? null } }, 201);
   }
 
   if (action === "schedule-get") {
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = cairoToday();
     current.schedule.rooms = current.schedule.rooms.map((room) => room.maintenance?.length ? { ...room, state: room.maintenance.some((entry) => entry.startDate <= today && entry.endDate >= today) ? "maintenance" : "available" } : room);
-    if (profile.campus_role === "student") current.schedule.sessions = current.schedule.sessions.filter((item) => item.status === "published" && item.departmentId === profile.department_id && item.groupId === profile.group_id);
+    if (profile.campus_role === "student") {
+      const sessions = current.schedule.sessions.filter((item) => item.status === "published" && item.departmentId === profile.department_id && item.groupId === profile.group_id);
+      const used = new Set(sessions.map((item) => item.roomId));
+      const slim: any = { ...current.schedule, sessions, rooms: current.schedule.rooms.filter((room) => used.has(room.id)).map((room: any) => ({ id: room.id, name: room.name, building: room.building })), departments: current.schedule.departments.filter((d: any) => d.id === profile.department_id), groups: current.schedule.groups.filter((g: any) => g.id === profile.group_id) };
+      return reply({ ...slim, storage: "supabase", version: current.version });
+    }
     else if (profile.campus_role === "department_head") current.schedule.sessions = current.schedule.sessions.filter((item) => item.departmentId === profile.department_id);
     return reply({ ...current.schedule, storage: "supabase", version: current.version });
   }
@@ -324,14 +431,18 @@ async function handler(request: Request): Promise<Response> {
     if (profile.campus_role === "schedule_coordinator") {
       const dept = profile.department_id;
       if (!dept) return reply({ error: "حسابك غير مرتبط بقسم." }, 403);
+      // Coordinators may only change sessions of their own department; rooms, groups and maintenance come from the server.
       const theirs = current.schedule.sessions.filter((item) => item.departmentId !== dept);
       const attemptedOthers = body.sessions.filter((item: any) => item.departmentId !== dept);
       if (JSON.stringify(theirs) !== JSON.stringify(attemptedOthers)) return reply({ error: "يمكنك تعديل جدول قسمك فقط." }, 403);
       const mine = body.sessions.filter((item: any) => item.departmentId === dept).map((item: any) => ({ ...item, status: "draft" }));
       const combined = [...theirs, ...mine];
-      const issue = mine.flatMap((session: any) => findIssues(session, combined, body.rooms).map((message: string) => ({ session: session.title, message })))[0];
+      const serverView = { ...current.schedule, sessions: combined };
+      const invalidMine = validateSchedule(serverView);
+      if (invalidMine) return reply({ error: invalidMine }, 400);
+      const issue = mine.flatMap((session: any) => findIssues(session, combined, current.schedule.rooms).map((message: string) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: "لا يمكن حفظ موعد يتعارض مع حجز أو صيانة.", conflicts: [issue] }, 409);
-      next = { ...current.schedule, ...body, sessions: combined, published: false };
+      next = { ...current.schedule, sessions: combined, published: false } as Schedule;
     } else {
       const issue = body.sessions.flatMap((session: any) => findIssues(session, body.sessions.filter((other: any) => other.id !== session.id), body.rooms).map((message: string) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: "أصلح تعارضات الجدول قبل الحفظ.", conflicts: [issue] }, 409);
@@ -380,7 +491,7 @@ async function handler(request: Request): Promise<Response> {
     const room = current.schedule.rooms.find((item) => item.id === roomId);
     if (!room) return reply({ error: "القاعة غير موجودة." }, 404);
     const record = { id: crypto.randomUUID(), startDate, endDate, reason, recordedBy: profile.display_name };
-    const today = new Date().toISOString().slice(0, 10);
+    const today = cairoToday();
     const updatedRoom = { ...room, state: startDate <= today && endDate >= today ? "maintenance" as const : "available" as const, note: reason, maintenance: [...(room.maintenance ?? []), record] };
     const updated = { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule;
     const saved = await saveSchedule(authUser.id, current.version, updated);
@@ -395,7 +506,7 @@ async function handler(request: Request): Promise<Response> {
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const building = body.building;
     const capacity = body.capacity;
-    if (!id || !name || !["A", "G", "D", "F", "C"].includes(building) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل رقم القاعة واسمها ومبنى صحيحًا وسعة منطقية." }, 400);
+    if (!id || !name || !["A", "G", "D", "F", "C", "Online"].includes(building) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل رقم القاعة واسمها ومبنى صحيحًا وسعة منطقية." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
     if (current.schedule.rooms.some((room) => room.id.toUpperCase() === id)) return reply({ error: "رقم القاعة مستخدم بالفعل." }, 409);

@@ -13,7 +13,7 @@ export async function callCampusApi(action: string, request?: Request) {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) return NextResponse.json({ error: "انتهت الجلسة. سجّل الدخول مرة أخرى." }, { status: 401 });
   const input = request ? await request.json().catch(() => ({})) : {};
-  return invoke("/functions/v1/campus-api", { action, ...input }, session.access_token);
+  return invoke("/functions/v1/campus-api", { ...input, action }, session.access_token);
 }
 
 export async function callPublicCampusApi(action: string) {
