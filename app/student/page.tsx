@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, MapPin, Search, LogOut, BookOpen } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { currentWeek } from "@/lib/week";
 import { demoData } from "@/lib/demo-data";
 import type { ScheduleData } from "@/lib/types";
 import "./student.css";
@@ -15,9 +16,7 @@ export default function StudentPage() {
   const [data, setData] = useState<ScheduleData>(demoData); const [search, setSearch] = useState(""); const [day, setDay] = useState("all"); const [week, setWeek] = useState<1 | 2>(1);
   const user = session?.user as { name:string; campusRole?: string; groupId?: string; departmentId?: string } | undefined;
   useEffect(() => { if (!isPending && !session) router.replace("/login"); else if (user && user.campusRole !== "student") router.replace("/"); }, [isPending, router, session, user?.campusRole]);
-  useEffect(() => { const saved = window.localStorage.getItem("maw3ed-week"); if (saved === "2") setWeek(2); }, []);
-  useEffect(() => { window.localStorage.setItem("maw3ed-week", String(week)); }, [week]);
-  useEffect(() => { if (!session) return; fetch("/api/schedule").then(async (r) => { if (!r.ok) return; const remote = await r.json(); setData({ ...remote, groups: remote.groups ?? demoData.groups }); }).catch(() => undefined); }, [session]);
+  useEffect(() => { if (!session) return; fetch("/api/schedule").then(async (r) => { if (!r.ok) return; const remote = await r.json(); setData({ ...remote, groups: remote.groups ?? demoData.groups }); setWeek(currentWeek(remote.weekAnchor)); }).catch(() => undefined); }, [session]);
   const visible = useMemo(() => data.sessions.filter((item) => (!item.week || item.week === week) && (day === "all" || item.day === Number(day)) && `${item.title} ${item.course} ${item.roomId} ${data.rooms.find((room) => room.id === item.roomId)?.name}`.toLowerCase().includes(search.toLowerCase())).sort((a, b) => dayOrder.indexOf(a.day) - dayOrder.indexOf(b.day) || a.start - b.start), [data.rooms, data.sessions, day, search, week]);
   if (isPending || !session || user?.campusRole !== "student") return <main className="auth-loading">جارٍ فتح جدولك…</main>;
   const group = data.groups.find((item) => item.id === user.groupId);

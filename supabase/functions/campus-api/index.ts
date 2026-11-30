@@ -159,7 +159,9 @@ async function readSchedule() {
   let { data, error } = await admin.from("campus_schedule").select("data,version").eq("id", "current").maybeSingle();
   if (!data && !error) { await ensureScheduleSeed(); ({ data, error } = await admin.from("campus_schedule").select("data,version").eq("id", "current").maybeSingle()); }
   if (error || !data) return null;
-  return { schedule: data.data as Schedule, version: Number(data.version ?? 1) };
+  const schedule = data.data as any;
+  if (!schedule.weekAnchor) schedule.weekAnchor = "2026-11-28";
+  return { schedule: schedule as Schedule, version: Number(data.version ?? 1) };
 }
 
 async function saveSchedule(userId: string, currentVersion: number, data: Schedule) {
@@ -467,11 +469,24 @@ async function handler(request: Request): Promise<Response> {
       if (issue) return reply({ error: "أصلح تعارضات الجدول قبل الحفظ.", conflicts: [issue] }, 409);
       const invalidPublish = body.sessions.some((session: any) => session.status === "published" && !["approved", "published"].includes(current.schedule.sessions.find((old) => old.id === session.id)?.status ?? ""));
       if (invalidPublish) return reply({ error: "يجب اعتماد الجدول من رئيس القسم قبل نشره." }, 409);
-      next = { ...body, published: false } as Schedule;
+      next = { ...body, weekAnchor: (current.schedule as any).weekAnchor, published: false } as Schedule;
     }
     const saved = await saveSchedule(authUser.id, current.version, next);
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     return reply({ saved: true, storage: "supabase" });
+  }
+
+  if (action === "settings-save") {
+    if (profile.campus_role !== "system_admin") return reply({ error: "تعديل الإعدادات لمسؤول النظام فقط." }, 403);
+    const anchor = String(body.weekAnchor ?? "");
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(anchor) ? new Date(`${anchor}T00:00:00Z`) : null;
+    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== anchor || anchor < "2020-01-01" || anchor > "2100-01-01") return reply({ error: "تاريخ بداية الأسبوع الأول غير صالح." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, weekAnchor: anchor } as any);
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    await audit(authUser.id, "settings-save", anchor);
+    return reply({ saved: true, weekAnchor: anchor });
   }
 
   if (action === "schedule-transition") {

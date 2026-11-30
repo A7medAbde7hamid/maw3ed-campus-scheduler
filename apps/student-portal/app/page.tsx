@@ -10,12 +10,17 @@ type ClassSession = { id: string; title: string; course: string; type: string; d
 type RegGroup = { id: string; departmentId: string; year: number; section: number; bigGroup: number | null; label: string };
 type RegOptions = { departments: { id: string; name: string }[]; groups: RegGroup[] };
 const yearNames: Record<number, string> = { 1: "الفرقة الأولى", 2: "الفرقة الثانية", 3: "الفرقة الثالثة", 4: "الفرقة الرابعة" };
-type Schedule = { semester: string; departments: { id: string; name: string }[]; groups: { id: string; label: string }[]; rooms: { id: string; name: string; building: string }[]; sessions: ClassSession[] };
+type Schedule = { semester: string; departments: { id: string; name: string }[]; groups: { id: string; label: string }[]; rooms: { id: string; name: string; building: string }[]; sessions: ClassSession[]; weekAnchor?: string };
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
 const supabase = createBrowserClient(url, key);
 const dayOrder = [6, 0, 1, 2, 3, 4, 5];
+function currentWeek(anchor: string): 1 | 2 {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
+  const n = Math.floor(Math.floor((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${anchor}T00:00:00Z`)) / 86400000) / 7);
+  return Math.abs(n) % 2 === 0 ? 1 : 2;
+}
 const weekdays = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 
 async function campusRequest(action: string, session: Session, extra: Record<string, unknown> = {}) {
@@ -46,8 +51,8 @@ export default function StudentPortal() {
   const [search, setSearch] = useState("");
   const [day, setDay] = useState("all");
   const [week, setWeek] = useState<1 | 2>(1);
-  useEffect(() => { if (window.localStorage.getItem("maw3ed-week") === "2") setWeek(2); }, []);
-  useEffect(() => { window.localStorage.setItem("maw3ed-week", String(week)); }, [week]);
+  const weekAnchor = schedule?.weekAnchor;
+  useEffect(() => { if (weekAnchor) setWeek(currentWeek(weekAnchor)); }, [weekAnchor]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(true);

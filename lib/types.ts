@@ -10,5 +10,5 @@ export type Session = {
   status?: "draft" | "submitted" | "approved" | "published"; submittedBy?: string; approvedBy?: string; note?: string;
 };
 export type ScheduleData = {
-  departments: Department[]; rooms: Room[]; sessions: Session[]; groups: StudyGroup[]; published: boolean; semester: string;
+  departments: Department[]; rooms: Room[]; sessions: Session[]; groups: StudyGroup[]; published: boolean; semester: string; weekAnchor?: string;
 };
