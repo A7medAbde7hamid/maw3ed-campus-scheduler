@@ -406,6 +406,25 @@ async function handler(request: Request): Promise<Response> {
     return reply({ created: true, user: { id: created.user.id, name: name.trim(), email: normalizedEmail, campusRole, departmentId: departmentId ?? null, groupId: groupId ?? null } }, 201);
   }
 
+  if (action === "account-update") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) return reply({ error: "طلب غير مكتمل." }, 400);
+    if (typeof body.password === "string") {
+      if (body.password.length < 12 || body.password.length > 128) return reply({ error: "كلمة المرور ١٢ حرفًا على الأقل." }, 400);
+      const { error } = await admin.auth.admin.updateUserById(id, { password: body.password });
+      if (error) return reply({ error: "تعذر تغيير كلمة المرور." }, 400);
+      await audit(authUser.id, "account-password-reset", id);
+    }
+    if (typeof body.active === "boolean") {
+      if (id === authUser.id && !body.active) return reply({ error: "لا يمكنك تعطيل حسابك." }, 409);
+      const { error } = await admin.from("campus_profiles").update({ active: body.active }).eq("id", id);
+      if (error) return reply({ error: "تعذر تحديث الحساب." }, 400);
+      await audit(authUser.id, body.active ? "account-enable" : "account-disable", id);
+    }
+    return reply({ updated: true });
+  }
+
   if (action === "schedule-get") {
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);

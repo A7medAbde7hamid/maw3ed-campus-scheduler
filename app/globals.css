@@ -22,3 +22,6 @@
 .nav-item{text-decoration:none}a.nav-item:hover{background:#f7f8f8}.admin-nav{margin-top:4px}
 
 .sidebar{overflow-y:auto;overscroll-behavior:contain;padding-bottom:24px}.sidebar>*{flex-shrink:0}
+.row-actions{display:inline-flex;gap:6px}.row-actions button,.table-more button,.note-delete{border:1px solid #d9dde3;background:#fff;border-radius:8px;padding:3px 10px;font-size:12px}.table-more{padding:10px 16px;font-size:13px;color:#667085;display:flex;gap:12px;align-items:center}.schedule-column{overflow-x:auto}
+@media(max-width:640px){.session-block strong{font-size:10px}}
+.row-actions{display:inline-flex;gap:6px}.row-actions button,.table-more button,.note-delete{border:1px solid #d9dde3;background:#fff;border-radius:8px;padding:3px 10px;font-size:12px}.table-more{padding:10px 16px;font-size:13px;color:#667085;display:flex;gap:12px;align-items:center}.schedule-column{overflow-x:auto}

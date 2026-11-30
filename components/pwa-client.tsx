@@ -19,6 +19,7 @@ export default function PwaClient() {
     return () => window.removeEventListener("beforeinstallprompt", capture);
   }, []);
 
+  useEffect(() => { document.body.style.paddingBottom = installPrompt ? "76px" : ""; return () => { document.body.style.paddingBottom = ""; }; }, [installPrompt]);
   if (!installPrompt) return null;
   return <button
     type="button"
