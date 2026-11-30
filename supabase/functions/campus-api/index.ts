@@ -46,8 +46,12 @@ function hasRole(profile: Profile | null, ...roles: Role[]) {
   return !!profile?.active && roles.includes(profile.campus_role);
 }
 
-function overlaps(a: { day: number; start: number; end: number; roomId: string }, b: { day: number; start: number; end: number; roomId: string }) {
-  return a.day === b.day && a.roomId === b.roomId && a.start < b.end && a.end > b.start;
+function timesOverlap(a: { day: number; start: number; end: number }, b: { day: number; start: number; end: number }) {
+  return a.day === b.day && a.start < b.end && a.end > b.start;
+}
+
+function normalizeName(value?: string) {
+  return (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 function maintenanceMatch(record: { startDate: string; endDate: string }, weekday: number) {
@@ -63,7 +67,14 @@ function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule[
   const maintenance = room?.maintenance?.find((record) => maintenanceMatch(record, candidate.day));
   if (maintenance) issues.push(`${room?.name} ضمن الصيانة من ${maintenance.startDate} إلى ${maintenance.endDate}: ${maintenance.reason}`);
   else if (room?.state === "maintenance" && !room.maintenance?.length) issues.push(`${room.name} غير متاحة بسبب الصيانة${room.note ? `: ${room.note}` : "."}`);
-  for (const session of sessions) if (session.id !== candidate.id && overlaps(candidate, session)) issues.push(`المكان محجوز لـ «${session.title}» في ${session.start}:00–${session.end}:00.`);
+  const instructor = normalizeName(candidate.instructor);
+  for (const session of sessions) {
+    if (session.id === candidate.id || !timesOverlap(candidate, session)) continue;
+    const when = `${session.start}:00–${session.end}:00`;
+    if (session.roomId === candidate.roomId) issues.push(`المكان محجوز لـ «${session.title}» في ${when}.`);
+    if (instructor && instructor === normalizeName(session.instructor)) issues.push(`${candidate.instructor} عنده «${session.title}» في نفس الوقت ${when}.`);
+    if (candidate.groupId && candidate.groupId === session.groupId) issues.push(`المجموعة عندها «${session.title}» في نفس الوقت ${when}.`);
+  }
   return issues;
 }
 
@@ -329,4 +340,5 @@ Deno.serve(async (request) => {
     return reply({ error: "تعذر إكمال العملية. حاول مرة أخرى أو تواصل مع مسؤول النظام." }, 500);
   }
 });
+
 
