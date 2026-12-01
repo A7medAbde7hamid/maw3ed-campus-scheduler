@@ -542,7 +542,7 @@ async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "schedule-transition") {
-    const { action: transition, sessionIds, note } = body;
+    const { transition, sessionIds, note } = body;
     const allowed = transition === "submit" ? hasRole(profile, "schedule_coordinator", "system_admin") : hasRole(profile, "department_head", "system_admin");
     if (!allowed) return reply({ error: "هذه الخطوة غير متاحة لصلاحيتك." }, 403);
     if (!Array.isArray(sessionIds) || !sessionIds.length || !["submit", "approve", "publish", "return"].includes(transition)) return reply({ error: "طلب اعتماد غير مكتمل." }, 400);
