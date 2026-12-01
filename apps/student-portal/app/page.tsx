@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { createBrowserClient } from "@supabase/ssr";
 import type { Session } from "@supabase/supabase-js";
-import { ArrowLeft, BookOpen, CalendarDays, Clock3, DoorOpen, GraduationCap, LogOut, Mail, MapPin, Search, ShieldCheck, UserRound } from "lucide-react";
+import { buildIcs, downloadIcs, scheduleSnapshot, diffSnapshots } from "../lib/ics";
+import { ArrowLeft, Bell, Download, BookOpen, CalendarDays, Clock3, DoorOpen, GraduationCap, LogOut, Mail, MapPin, Search, ShieldCheck, UserRound } from "lucide-react";
 
 type CampusUser = { id: string; name: string; email: string; campusRole: string; departmentId?: string; groupId?: string };
 type ClassSession = { id: string; title: string; course: string; type: string; day: number; week?: number; start: number; end: number; roomId: string; instructor: string };
@@ -108,6 +109,30 @@ export default function StudentPortal() {
     `${item.title} ${item.course} ${item.roomId} ${schedule?.rooms.find((room) => room.id === item.roomId)?.name ?? ""}`.toLowerCase().includes(search.toLowerCase()),
   ).sort((a, b) => dayOrder.indexOf(a.day) - dayOrder.indexOf(b.day) || a.start - b.start), [schedule, day, search, week]);
 
+  const [scheduleNotice, setScheduleNotice] = useState("");
+  useEffect(() => {
+    if (!schedule || !profile) return;
+    try {
+      const k = `maw3ed-seen-${profile.id}`;
+      const next = scheduleSnapshot(schedule.sessions);
+      const raw = localStorage.getItem(k);
+      if (raw) {
+        const d = diffSnapshots(JSON.parse(raw), next);
+        if (d.total) setScheduleNotice(`تم تحديث جدولك: ${d.added ? `${d.added} موعد جديد` : ""}${d.added && (d.changed || d.removed) ? "، " : ""}${d.changed ? `${d.changed} موعد اتغيّر` : ""}${d.changed && d.removed ? "، " : ""}${d.removed ? `${d.removed} موعد اتلغى` : ""}.`);
+      } else localStorage.setItem(k, JSON.stringify(next));
+    } catch { /* storage unavailable */ }
+  }, [schedule, profile]);
+  function dismissNotice() {
+    if (schedule && profile) { try { localStorage.setItem(`maw3ed-seen-${profile.id}`, JSON.stringify(scheduleSnapshot(schedule.sessions))); } catch { /* ignore */ } }
+    setScheduleNotice("");
+  }
+  function exportCalendar() {
+    if (!schedule) return;
+    const group = schedule.groups.find((item) => item.id === profile?.groupId)?.label ?? "";
+    const ics = buildIcs(schedule.sessions, { anchor: schedule.weekAnchor ?? "2026-11-28", calendarName: `جدول موعد ${group}`.trim(), roomName: (id) => schedule.rooms.find((r) => r.id === id)?.name ?? id });
+    downloadIcs("maw3ed-schedule.ics", ics);
+  }
+
   async function claimCode(code: string, activeSession = session) {
     if (!activeSession) { setMessage("سجّل الدخول أولًا، ثم أدخل كود الطالب لربط الحساب."); return false; }
     const result = await campusRequest("student-claim", activeSession, { studentCode: code.trim() });
@@ -161,7 +186,8 @@ export default function StudentPortal() {
   if (profile && schedule && mode !== "reset") return <main className="portal" dir="rtl">
     <header className="topbar"><a className="brand" href="/"><span className="brand-icon"><CalendarDays size={20}/></span><b>مَوعد</b><i>بوابة الطالب</i></a><div className="topbar-campus"><span>كلية حلوان التكنولوجية الدولية</span><strong>{profile.name}</strong></div><button className="logout" onClick={signOut}><LogOut size={16}/> خروج</button></header>
     <section className="welcome"><div><span className="eyebrow">الجدول الدراسي · {schedule.semester}</span><h1>أهلًا {profile.name.split(" ")[0]}، يومك صار أوضح.</h1><p>{schedule.departments.find((item) => item.id === profile.departmentId)?.name} <span>·</span> {schedule.groups.find((item) => item.id === profile.groupId)?.label}</p></div><div className="welcome-icon"><GraduationCap size={30}/></div></section>
-    <section className="schedule-panel"><div className="panel-heading"><div><span className="eyebrow">مواعيدك المعتمدة</span><h2>جدول الأسبوع</h2></div><span className="class-count">{visible.length} موعد</span></div><div className="filters"><div className="week-toggle" role="group" aria-label="الأسبوع"><button type="button" className={week === 1 ? "on" : ""} onClick={() => setWeek(1)}>الأسبوع الأول</button><button type="button" className={week === 2 ? "on" : ""} onClick={() => setWeek(2)}>الأسبوع الثاني</button></div><label className="search-field"><Search size={18}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن مادة أو كود أو قاعة"/></label><label className="day-select"><span>اليوم</span><select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">كل الأسبوع</option>{dayOrder.map((i) => <option key={i} value={i}>{weekdays[i]}</option>)}</select></label></div>
+    {scheduleNotice && <div className="notice-banner" role="status"><Bell size={16}/><span>{scheduleNotice}</span><button type="button" onClick={dismissNotice}>تمام</button></div>}
+    <section className="schedule-panel"><div className="panel-heading"><div><span className="eyebrow">مواعيدك المعتمدة</span><h2>جدول الأسبوع</h2></div><span className="panel-actions"><button type="button" className="ics-btn" onClick={exportCalendar}><Download size={14}/> أضف للتقويم (ICS)</button><span className="class-count">{visible.length} موعد</span></span></div><div className="filters"><div className="week-toggle" role="group" aria-label="الأسبوع"><button type="button" className={week === 1 ? "on" : ""} onClick={() => setWeek(1)}>الأسبوع الأول</button><button type="button" className={week === 2 ? "on" : ""} onClick={() => setWeek(2)}>الأسبوع الثاني</button></div><label className="search-field"><Search size={18}/><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن مادة أو كود أو قاعة"/></label><label className="day-select"><span>اليوم</span><select value={day} onChange={(e) => setDay(e.target.value)}><option value="all">كل الأسبوع</option>{dayOrder.map((i) => <option key={i} value={i}>{weekdays[i]}</option>)}</select></label></div>
       {visible.length ? <div className="class-list">{visible.map((item) => { const room = schedule.rooms.find((candidate) => candidate.id === item.roomId); return <article className="class-card" key={item.id}><div className="class-day"><b>{weekdays[item.day]}</b><span><Clock3 size={14}/><bdi dir="ltr">{String(item.start).padStart(2,"0")}:00 – {String(item.end).padStart(2,"0")}:00</bdi></span></div><div className="class-info"><h3>{item.title}</h3><span>{item.course} <i>·</i> {item.type}{item.week ? ` · أسبوع ${item.week}` : ""}</span></div><div className="class-room"><span className="room-mark"><DoorOpen size={17}/></span><div><b>{room?.name ?? item.roomId}</b><small>{room?.building === "Online" ? "أونلاين" : `مبنى ${room?.building ?? "—"}`}</small></div></div><div className="class-teacher">{item.instructor}</div></article>; })}</div> : <div className="empty-state"><BookOpen size={25}/><b>لا توجد مواعيد منشورة لهذا الاختيار</b><span>سيظهر جدولك هنا فور اعتماد مواعيد مجموعتك.</span></div>}
     </section><footer className="portal-footer"><ShieldCheck size={15}/> يعرض هذا الحساب المواعيد المنشورة لمجموعتك فقط.</footer>
   </main>;
