@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Activity, AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpLeft, Bell, BookOpen,
+  History, FileUp, Activity, AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpLeft, Bell, BookOpen,
   CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
   CircleHelp, Clock3, DoorOpen, Download, LayoutDashboard, LogOut, MapPin, Menu,
   GraduationCap, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench, X,
@@ -236,7 +236,7 @@ export default function Home() {
     <main className="app-shell" dir="rtl">
       <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
         <div className="brand"><div className="brand-mark"><CalendarDays size={19} strokeWidth={2.3} /></div><span>مَوعد</span><span className="brand-en">MAW3ED</span></div>
-        {currentUser?.campusRole === "system_admin" && <div className="admin-box"><div className="side-caption" style={{marginTop:22}}>إدارة النظام</div><a className="admin-create" href="/admin/accounts"><span>＋</span> إنشاء حساب جديد</a><nav className="side-nav admin-nav"><a className="nav-item" href="/admin/accounts"><Users size={18} /><span>إدارة الحسابات</span></a><a className="nav-item" href="/admin/review"><ShieldCheck size={18} /><span>مراجعة ونشر الجداول</span></a><a className="nav-item" href="/admin/rooms"><DoorOpen size={18} /><span>إدارة القاعات</span></a><a className="nav-item" href="/admin/students"><GraduationCap size={18} /><span>الطلاب المسجلون</span></a></nav></div>}
+        {currentUser?.campusRole === "system_admin" && <div className="admin-box"><div className="side-caption" style={{marginTop:22}}>إدارة النظام</div><a className="admin-create" href="/admin/accounts"><span>＋</span> إنشاء حساب جديد</a><nav className="side-nav admin-nav"><a className="nav-item" href="/admin/accounts"><Users size={18} /><span>إدارة الحسابات</span></a><a className="nav-item" href="/admin/review"><ShieldCheck size={18} /><span>مراجعة ونشر الجداول</span></a><a className="nav-item" href="/admin/rooms"><DoorOpen size={18} /><span>إدارة القاعات</span></a><a className="nav-item" href="/admin/students"><GraduationCap size={18} /><span>الطلاب المسجلون</span></a><a className="nav-item" href="/admin/import"><FileUp size={18} /><span>استيراد CSV</span></a><a className="nav-item" href="/admin/changelog"><History size={18} /><span>سجل التعديلات</span></a></nav></div>}
         <div className="side-caption side-label">القائمة الرئيسية</div>
         <nav className="side-nav">
           {navItems.map(({ id, label, icon: Icon, count }) => <button key={id} aria-current={activeView === id ? "page" : undefined} className={`nav-item ${activeView === id ? "active" : ""}`} onClick={() => { setActiveView(id); setMobileNav(false); }}><Icon size={18} /><span>{label}</span>{count ? <span className="nav-count">{count}</span> : null}</button>)}

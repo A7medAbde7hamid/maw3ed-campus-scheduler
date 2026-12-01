@@ -344,6 +344,16 @@ async function handler(request: Request): Promise<Response> {
     return reply((profiles ?? []).map((item) => ({ id: item.id, name: item.display_name, email: item.email, campusRole: item.campus_role, departmentId: item.department_id, groupId: item.group_id, active: item.active, createdAt: item.created_at, emailConfirmed: !!users.get(item.id)?.email_confirmed_at })));
   }
 
+  if (action === "audit-list") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "سجل التعديلات لمسؤول النظام فقط." }, 403);
+    const { data: rows, error: rowsError } = await admin.from("campus_audit_log").select("*").order("created_at", { ascending: false }).limit(200);
+    if (rowsError) return reply({ error: "تعذر تحميل سجل التعديلات." }, 500);
+    const actorIds = [...new Set((rows ?? []).map((row: any) => row.actor).filter(Boolean))];
+    const { data: people } = actorIds.length ? await admin.from("campus_profiles").select("id,display_name,campus_role").in("id", actorIds) : { data: [] as any[] };
+    const names = new Map((people ?? []).map((person: any) => [person.id, person]));
+    return reply((rows ?? []).map((row: any) => ({ id: row.id, at: row.created_at, action: row.action, target: row.target, actor: row.actor ? (names.get(row.actor)?.display_name ?? "حساب محذوف") : "النظام", role: row.actor ? names.get(row.actor)?.campus_role ?? null : null })));
+  }
+
   if (action === "students-list") {
     if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
     const current = await readSchedule();
@@ -501,6 +511,20 @@ async function handler(request: Request): Promise<Response> {
     }
     const saved = await saveSchedule(authUser.id, current.version, next);
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    try {
+      const before = new Map(current.schedule.sessions.map((item: any) => [item.id, item]));
+      const after = new Map((next.sessions as any[]).map((item: any) => [item.id, item]));
+      const label = (item: any) => `${item.title} (${item.groupId ?? item.departmentId}, يوم ${item.day}، ${item.start}-${item.end}، ${item.roomId})`;
+      const keyOf = (item: any) => JSON.stringify({ ...item, status: undefined, submittedBy: undefined, approvedBy: undefined, note: undefined });
+      const added = (next.sessions as any[]).filter((item: any) => !before.has(item.id));
+      const removed = current.schedule.sessions.filter((item: any) => !after.has(item.id));
+      const edited = (next.sessions as any[]).filter((item: any) => before.has(item.id) && keyOf(before.get(item.id)) !== keyOf(item));
+      for (const item of added.slice(0, 20)) await audit(authUser.id, "session-add", label(item));
+      for (const item of removed.slice(0, 20)) await audit(authUser.id, "session-delete", label(item));
+      for (const item of edited.slice(0, 20)) await audit(authUser.id, "session-edit", label(item));
+      const extra = added.length + removed.length + edited.length - Math.min(added.length, 20) - Math.min(removed.length, 20) - Math.min(edited.length, 20);
+      if (extra > 0) await audit(authUser.id, "session-bulk", `${extra} تعديلات إضافية`);
+    } catch { /* logging must never block a save */ }
     return reply({ saved: true, storage: "supabase" });
   }
 
@@ -537,6 +561,7 @@ async function handler(request: Request): Promise<Response> {
     const next = { ...current.schedule, sessions, published: transition === "publish" ? sessions.every((item) => item.status === "published") : current.schedule.published } as Schedule;
     const saved = await saveSchedule(authUser.id, current.version, next);
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    try { await audit(authUser.id, `schedule-${transition}`, `${selected.length} مواعيد: ${selected.slice(0, 3).map((item) => item.title).join("، ")}${selected.length > 3 ? "…" : ""}`); } catch { /* ignore */ }
     return reply({ saved: true, action: transition });
   }
 
