@@ -36,12 +36,22 @@ editing, PDF and Excel export, change history on records, creator assignment
 scopes (already enforced; needs UI clarity), approval workflow polish, room
 maintenance improvements, responsive grid.
 
-Done so far in Phase 2: half-hour durations (`lib/time.ts`, validators, form
-options, ICS minutes, CSV import) — shipped in `1cd9495` and verified on the live
-board.
+Done so far in Phase 2:
 
-Still open: room capacity and type need group sizes and room data the college has
-not entered yet, so they land as warnings once the data exists.
+- Half-hour durations (`lib/time.ts`, validators, form options, ICS minutes, CSV
+  import) — `1cd9495`, verified on the live board.
+- Notifications for the approval chain (`campus_notifications`, `notify-rules.ts`,
+  bell reads them) — `a49979a`.
+- Room capacity and kind editable from the rooms admin page (`room-update`) —
+  `9223ada`.
+- Warning when a session sits in the wrong kind of room (`lib/room-fit.ts`) —
+  `1c29b92`.
+- Excel and printable PDF export of the timetable (`lib/export.ts`) — `fc44077`.
+- Change log labels for the newer audit actions — `08ce2f8`.
+
+Still open in Phase 2: bulk editing, department/group editing UI, creator
+assignment clarity, approval workflow polish, responsive grid. Capacity warnings
+need a per-group student count, which the schedule does not carry yet.
 
 ## Phase 3 — medium-term (1-3 months)
 
