@@ -61,7 +61,7 @@ export default function OrgPage() {
   return <main className="login-page" dir="rtl"><section className="login-story">
     <div className="login-brand"><span className="login-brand-mark"><GraduationCap size={20}/></span><strong>مَوعد</strong><span>MAW3ED</span></div>
     <div className="story-copy"><span className="story-kicker"><i/> هيكل الكلية</span><h1>الأقسام<br/><em>والمجموعات.</em></h1><p>هذه هي البنية التي تُبنى عليها الجداول: كل قسم له اختصار ولون، وكل مجموعة دراسية تنتمي لقسم وفرقة وسكشن.</p></div>
-    <div className="story-foot"><a href="/admin/rooms" style={{color:"inherit"}}>إدارة القاعات ←</a></div>
+    <div className="story-foot"><a href="/admin/rooms" style={{color:"inherit"}}>إدارة القاعات ←</a> · <a href="/admin/catalog" style={{color:"inherit"}}>المحاضرون والمقررات ←</a></div>
   </section><section className="login-side"><div className="login-card" style={{width:"min(100%,620px)"}}>
     <div className="login-card-heading"><div className="login-symbol"><Users size={19}/></div><span>الهيكل الأكاديمي</span></div>
     <h2>{dept.id ? "تعديل قسم" : "إضافة قسم"}</h2>

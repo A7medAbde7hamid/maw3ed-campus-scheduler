@@ -946,6 +946,51 @@ export async function handler(request: Request): Promise<Response> {
     return reply({ group });
   }
 
+  if (action === "catalog-list") {
+    const [lecturers, courses] = await Promise.all([
+      admin.from("campus_lecturers").select("id,name,department_id,email,active").order("name"),
+      admin.from("campus_courses").select("id,code,title,department_id,credits").order("code"),
+    ]);
+    if (lecturers.error || courses.error) return reply({ error: "تعذر تحميل المحاضرين والمقررات." }, 500);
+    return reply({
+      lecturers: (lecturers.data ?? []).map((row: any) => ({ id: row.id, name: row.name, departmentId: row.department_id, email: row.email, active: row.active })),
+      courses: (courses.data ?? []).map((row: any) => ({ id: row.id, code: row.code, title: row.title, departmentId: row.department_id, credits: row.credits })),
+    });
+  }
+
+  if (action === "lecturer-save") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "تعديل المحاضرين لمسؤول النظام أو مسؤول الجدول." }, 403);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const departmentId = typeof body.departmentId === "string" && body.departmentId ? body.departmentId : null;
+    const email = typeof body.email === "string" && body.email.trim() ? body.email.trim() : null;
+    if (name.length < 2 || name.length > 120 || (email !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))) return reply({ error: "أدخل اسم المحاضر وبريدًا صحيحًا إن أضفته." }, 400);
+    const row = { name, department_id: departmentId, email, active: body.active === false ? false : true };
+    const id = typeof body.id === "string" && body.id ? body.id : null;
+    const result = id
+      ? await admin.from("campus_lecturers").update(row).eq("id", id).select("id,name,department_id,email,active").maybeSingle()
+      : await admin.from("campus_lecturers").insert(row).select("id,name,department_id,email,active").maybeSingle();
+    if (result.error) return reply({ error: result.error.code === "23505" ? "هذا الاسم مسجّل بالفعل." : "تعذر حفظ بيانات المحاضر." }, result.error.code === "23505" ? 409 : 500);
+    await audit(authUser.id, id ? "lecturer-update" : "lecturer-create", name);
+    return reply({ lecturer: { id: result.data?.id, name: result.data?.name, departmentId: result.data?.department_id, email: result.data?.email, active: result.data?.active } });
+  }
+
+  if (action === "course-save") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "تعديل المقررات لمسؤول النظام أو مسؤول الجدول." }, 403);
+    const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const departmentId = typeof body.departmentId === "string" && body.departmentId ? body.departmentId : null;
+    const credits = body.credits === undefined || body.credits === "" || body.credits === null ? null : Number(body.credits);
+    if (code.length < 2 || code.length > 20 || title.length < 2 || title.length > 160 || (credits !== null && (!Number.isInteger(credits) || credits < 1 || credits > 12))) return reply({ error: "أدخل كود المقرر واسمه وساعات معتمدة بين 1 و12." }, 400);
+    const row = { code, title, department_id: departmentId, credits };
+    const id = typeof body.id === "string" && body.id ? body.id : null;
+    const result = id
+      ? await admin.from("campus_courses").update(row).eq("id", id).select("id,code,title,department_id,credits").maybeSingle()
+      : await admin.from("campus_courses").insert(row).select("id,code,title,department_id,credits").maybeSingle();
+    if (result.error) return reply({ error: result.error.code === "23505" ? "كود المقرر مستخدم بالفعل." : "تعذر حفظ بيانات المقرر." }, result.error.code === "23505" ? 409 : 500);
+    await audit(authUser.id, id ? "course-update" : "course-create", `${code} · ${title}`);
+    return reply({ course: { id: result.data?.id, code: result.data?.code, title: result.data?.title, departmentId: result.data?.department_id, credits: result.data?.credits } });
+  }
+
   return reply({ error: "الإجراء غير معروف." }, 404);
 }
 
