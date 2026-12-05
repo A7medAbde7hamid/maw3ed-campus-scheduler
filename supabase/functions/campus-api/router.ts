@@ -1137,7 +1137,7 @@ export async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "calendar-save") {
-    if (!hasRole(profile, "schedule_coordinator")) return reply({ error: "تعديل التقويم الأكاديمي لمسؤول النظام أو منسق الجدول." }, 403);
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "تعديل التقويم الأكاديمي لمسؤول النظام أو منسق الجدول." }, 403);
     const day = typeof body.day === "string" ? body.day.trim() : "";
     const kind = typeof body.kind === "string" ? body.kind : "";
     const label = typeof body.label === "string" ? body.label.trim() : "";
@@ -1154,7 +1154,7 @@ export async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "calendar-delete") {
-    if (!hasRole(profile, "schedule_coordinator")) return reply({ error: "حذف أيام التقويم لمسؤول النظام أو منسق الجدول." }, 403);
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "حذف أيام التقويم لمسؤول النظام أو منسق الجدول." }, 403);
     const id = typeof body.id === "string" ? body.id : "";
     if (!id) return reply({ error: "حدّد اليوم المطلوب حذفه." }, 400);
     const { data: row } = await admin.from("campus_calendar_days").select("day,label").eq("id", id).maybeSingle();
