@@ -16,6 +16,9 @@ const actionLabel: Record<string, string> = {
   "maintenance-delete": "حذف صيانة",
   "room-create": "إضافة قاعة",
   "settings-save": "تعديل إعدادات",
+  "session-online": "تحويل موعد أونلاين",
+  "session-onsite": "إرجاع موعد لقاعته",
+  "demo-cleanup": "حذف بيانات تجريبية",
 };
 
 export default function HistoryPage() {

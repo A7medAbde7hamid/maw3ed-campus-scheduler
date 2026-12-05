@@ -128,6 +128,11 @@ describe("duplicate classes", () => {
     expect(warnings.map((item) => item.kind)).toEqual(["duplicate"]);
     expect(warnings[0].message).toContain("مرتين");
   });
+  it("lets two different classes run online at the same time", () => {
+    const a = session({ id: "s1", roomId: "Online", title: "Databases" });
+    const b = session({ id: "s2", roomId: "Online", title: "Networks", instructor: "Dr. Adel", groupId: "ai-y1-g2" });
+    expect(findConflicts(a, [b], rooms).map((c) => c.kind)).not.toContain("room");
+  });
   it("still reports a real room clash when the class is different", () => {
     const other = session({ id: "s2", title: "Networks", instructor: "Dr. Adel", groupId: "ai-y1-g2" });
     expect(duplicateOfSameGroup(session(), other)).toBe(false);

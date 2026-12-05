@@ -271,6 +271,18 @@ function findWarnings(candidate: Schedule["sessions"][number], sessions: Schedul
   return warnings;
 }
 
+// The room every online session points at; it is never treated as a physical room.
+const ONLINE_ROOM_ID = "Online";
+
+// A room is closed for a session when its maintenance covers that weekday and
+// today is inside the window, or when it is switched off with no window at all.
+function roomClosedFor(room: Schedule["rooms"][number], day: number, today: string) {
+  if (room.maintenance?.length) {
+    return room.maintenance.some((record) => maintenanceMatch(record, day) && record.startDate <= today && record.endDate >= today);
+  }
+  return room.state === "maintenance";
+}
+
 function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule["sessions"], rooms: Schedule["rooms"]) {
   const issues: string[] = [];
   const room = rooms.find((item) => item.id === candidate.roomId);
@@ -282,7 +294,7 @@ function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule[
     if (session.id === candidate.id) continue;
     const when = `${session.start}:00–${session.end}:00`;
     if (!timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
-    if (session.roomId === candidate.roomId) issues.push(`المكان محجوز لـ «${session.title}» في ${when}.`);
+    if (session.roomId === candidate.roomId && candidate.roomId !== ONLINE_ROOM_ID) issues.push(`المكان محجوز لـ «${session.title}» في ${when}.`);
     if (instructor && instructor === normalizeName(session.instructor)) issues.push(`${candidate.instructor} عنده «${session.title}» في نفس الوقت ${when}.`);
     if (candidate.groupId && candidate.groupId === session.groupId) issues.push(`المجموعة عندها «${session.title}» في نفس الوقت ${when}.`);
   }
@@ -737,6 +749,16 @@ async function handler(request: Request): Promise<Response> {
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
     const today = cairoToday();
     current.schedule.rooms = current.schedule.rooms.map((room) => room.maintenance?.length ? { ...room, state: room.maintenance.some((entry) => entry.startDate <= today && entry.endDate >= today) ? "maintenance" : "available" } : room);
+    // A session only runs online while its room is closed: the moment the room
+    // is usable again it comes back to it, without anyone having to remember.
+    for (const session of current.schedule.sessions as any[]) {
+      if (!session.online?.fromRoomId) continue;
+      const original = current.schedule.rooms.find((room) => room.id === session.online.fromRoomId);
+      if (!original || !roomClosedFor(original, session.day, today)) {
+        session.roomId = session.online.fromRoomId;
+        delete session.online;
+      }
+    }
     if (profile.campus_role === "student") {
       const sessions = current.schedule.sessions.filter((item) => item.status === "published" && item.departmentId === profile.department_id && item.groupId === profile.group_id);
       const used = new Set(sessions.map((item) => item.roomId));
@@ -861,6 +883,37 @@ async function handler(request: Request): Promise<Response> {
       auditLogged = false;
     }
     return reply({ saved: true, storage: "supabase", ...(warnings.length ? { warnings } : {}), ...(auditLogged ? {} : { warning: "تم حفظ الجدول، لكن سجل التغييرات لم يُكتب بالكامل. أبلغ مسؤول النظام." }) });
+  }
+
+  if (action === "session-online") {
+    // Owner decision (brief section 6 rule 2): a closed room takes no bookings,
+    // but the lecture still happens online, and only the system admin may switch it.
+    if (!hasRole(profile, "system_admin")) return reply({ error: "تحويل الموعد أونلاين لمسؤول النظام فقط." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const sessionId = String(body.sessionId ?? "");
+    const online = body.online === true;
+    const sessions = current.schedule.sessions as any[];
+    const target = sessions.find((session) => session.id === sessionId);
+    if (!target) return reply({ error: "الموعد غير موجود." }, 404);
+    const today = cairoToday();
+    if (online) {
+      const originalId = target.online?.fromRoomId ?? target.roomId;
+      const original = current.schedule.rooms.find((room) => room.id === originalId);
+      if (!original) return reply({ error: "قاعة الموعد غير موجودة." }, 400);
+      if (!current.schedule.rooms.some((room) => room.id === ONLINE_ROOM_ID)) return reply({ error: "قاعة «Online» غير موجودة في الجدول." }, 400);
+      if (!roomClosedFor(original, target.day, today)) return reply({ error: `قاعة ${original.name} مفتوحة، فالموعد لا يحتاج أونلاين.` }, 409);
+      target.online = { fromRoomId: originalId, since: today };
+      target.roomId = ONLINE_ROOM_ID;
+    } else {
+      if (!target.online?.fromRoomId) return reply({ error: "الموعد ليس أونلاين أصلًا." }, 409);
+      target.roomId = target.online.fromRoomId;
+      delete target.online;
+    }
+    const saved = await saveSchedule(authUser.id, current.version, current.schedule, { previous: current.schedule, action: "session-online" });
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    await audit(authUser.id, online ? "session-online" : "session-onsite", target.title);
+    return reply({ saved: true, online, roomId: target.roomId });
   }
 
   if (action === "settings-save") {

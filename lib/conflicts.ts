@@ -1,5 +1,8 @@
 import type { Room, Session } from "./types";
 
+// The room every online session points at. It is never treated as a physical room.
+export const ONLINE_ROOM_ID = "Online";
+
 export type ConflictKind = "room" | "maintenance" | "instructor" | "group";
 export type Conflict = { kind: ConflictKind; message: string; session?: Session };
 
@@ -79,7 +82,8 @@ export function findConflicts(candidate: Session, sessions: Session[], rooms: Ro
   for (const session of sessions) {
     if (session.id === candidate.id) continue;
     if (!timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
-    if (session.roomId === candidate.roomId) {
+    // The Online room has no seats to double-book: many groups run online at once.
+    if (session.roomId === candidate.roomId && candidate.roomId !== ONLINE_ROOM_ID) {
       conflicts.push({ kind: "room", message: `المكان محجوز لـ «${session.title}» في ${timeLabel(session)}.`, session });
     }
     if (instructor && instructor === normalizeName(session.instructor)) {

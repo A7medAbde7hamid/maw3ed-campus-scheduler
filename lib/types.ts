@@ -8,6 +8,8 @@ export type Session = {
   id: string; title: string; course: string; departmentId: string; instructor: string; roomId: string;
   day: number; week?: 1 | 2; start: number; end: number; type: "محاضرة" | "سكشن" | "معمل"; groupId?: string;
   status?: "draft" | "submitted" | "approved" | "published"; submittedBy?: string; approvedBy?: string; note?: string;
+  // Set while a session runs online because its room is closed. roomId then points at the Online room.
+  online?: { fromRoomId: string; since: string };
 };
 export type ScheduleData = {
   departments: Department[]; rooms: Room[]; sessions: Session[]; groups: StudyGroup[]; published: boolean; semester: string; weekAnchor?: string;
