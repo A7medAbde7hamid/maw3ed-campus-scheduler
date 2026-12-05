@@ -89,6 +89,11 @@ turnaround); advanced import/export; version management UI; student calendar vie
   placed by the week anchor (odd/even weeks), today is marked, and search filters both
   views. Verified signed in as the demo student.
 
+- Buildings: `campus_buildings` (code, name, active) with an admin screen and room
+  building picks read from it. Room save validates the building against the table,
+  falling back to the old fixed list when it is empty. Deleting a building that still
+  holds rooms is refused. This completes the entity line of Phase 3.
+
 ## Phase 4 — long-term
 
 Academic calendar (holidays, closures), administrative MFA rollout, approval
