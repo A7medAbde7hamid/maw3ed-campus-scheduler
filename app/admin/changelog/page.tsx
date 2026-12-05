@@ -10,7 +10,7 @@ const labels: Record<string, string> = {
   "session-add": "إضافة موعد", "session-edit": "تعديل موعد", "session-delete": "حذف موعد", "session-bulk": "تعديلات أخرى",
   "schedule-submit": "إرسال للمراجعة", "schedule-approve": "اعتماد رئيس القسم", "schedule-return": "إرجاع للمسودة", "schedule-publish": "نشر للطلاب",
   "account-create": "إنشاء حساب", "account-update": "تعديل حساب", "account-enable": "تفعيل حساب", "account-disable": "تعطيل حساب", "account-password-reset": "إعادة تعيين كلمة المرور",
-  "settings-save": "تغيير بداية الأسبوع الأول", "session-online": "تحويل موعد أونلاين", "session-onsite": "إرجاع موعد لقاعته", "demo-cleanup": "حذف بيانات تجريبية", "maintenance-delete": "حذف فترة صيانة", "students-export": "تصدير بيانات الطلاب", "national-id-reveal": "عرض بيانات طالب",
+  "settings-save": "تغيير بداية الأسبوع الأول", "session-online": "تحويل موعد أونلاين", "session-onsite": "إرجاع موعد لقاعته", "demo-cleanup": "حذف بيانات تجريبية", "account-email-confirm": "تأكيد بريد حساب يدويًا", "account-email-resend": "إعادة إرسال رسالة تأكيد", "maintenance-delete": "حذف فترة صيانة", "students-export": "تصدير بيانات الطلاب", "national-id-reveal": "عرض بيانات طالب",
   "data-fix": "تصحيح بيانات", "data-seed": "بيانات تجريبية",
 };
 const roles: Record<string, string> = { system_admin: "مسؤول النظام", department_head: "رئيس قسم", schedule_coordinator: "منسق", student: "طالب" };

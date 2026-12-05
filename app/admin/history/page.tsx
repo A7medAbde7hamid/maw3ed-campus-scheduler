@@ -19,6 +19,8 @@ const actionLabel: Record<string, string> = {
   "session-online": "تحويل موعد أونلاين",
   "session-onsite": "إرجاع موعد لقاعته",
   "demo-cleanup": "حذف بيانات تجريبية",
+  "account-email-confirm": "تأكيد بريد يدويًا",
+  "account-email-resend": "إعادة إرسال تأكيد",
 };
 
 export default function HistoryPage() {

@@ -697,6 +697,22 @@ async function handler(request: Request): Promise<Response> {
     return reply({ saved: true });
   }
 
+  if (action === "pending-registrations") {
+    // BE-01: somebody who signed up but never got a profile is stuck - either the
+    // confirmation email never arrived or they never entered their roster code.
+    // Without this list the admin cannot see them at all, because every other
+    // screen reads campus_profiles.
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const [{ data: profiles }, { data: userList, error }] = await Promise.all([
+      admin.from("campus_profiles").select("id"),
+      admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+    ]);
+    if (error) return reply({ error: "تعذر تحميل التسجيلات المعلقة." }, 500);
+    const known = new Set((profiles ?? []).map((row: any) => row.id));
+    const pending = (userList?.users ?? []).filter((user) => !known.has(user.id)).map((user) => ({ id: user.id, email: user.email ?? "", createdAt: user.created_at, confirmed: !!user.email_confirmed_at }));
+    return reply({ pending, truncated: (userList?.users?.length ?? 0) >= 1000 });
+  }
+
   if (action === "account-create") {
     if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
     const { name, email, password, campusRole, departmentId, groupId } = body;
@@ -734,6 +750,21 @@ async function handler(request: Request): Promise<Response> {
       const { error } = await admin.auth.admin.updateUserById(id, { password: body.password });
       if (error) return reply({ error: "تعذر تغيير كلمة المرور." }, 400);
       await audit(authUser.id, "account-password-reset", id);
+    }
+    if (body.confirmEmail === true) {
+      // BE-01: a student whose confirmation email never arrived must not be locked
+      // out forever. The admin confirms the address after checking who they are.
+      const { error } = await admin.auth.admin.updateUserById(id, { email_confirm: true });
+      if (error) return reply({ error: "تعذر تأكيد البريد." }, 400);
+      await audit(authUser.id, "account-email-confirm", id);
+    }
+    if (body.resendConfirmation === true) {
+      const { data: target } = await admin.from("campus_profiles").select("email").eq("id", id).maybeSingle();
+      const email = (target as any)?.email;
+      if (!email) return reply({ error: "الحساب غير موجود." }, 404);
+      const { error } = await mailer.auth.resend({ type: "signup", email });
+      if (error) return reply({ error: `تعذر إرسال رسالة التأكيد: ${error.message}` }, 400);
+      await audit(authUser.id, "account-email-resend", id);
     }
     if (typeof body.active === "boolean") {
       if (id === authUser.id && !body.active) return reply({ error: "لا يمكنك تعطيل حسابك." }, 409);
