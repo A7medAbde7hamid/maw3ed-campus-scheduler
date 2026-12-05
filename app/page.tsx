@@ -316,11 +316,19 @@ export default function Home() {
     fetch("/api/notifications", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({}) }).catch(() => {});
   }
   const bellTotal = submittedCount + totalConflicts + alertUnread;
-  const navItems = [
+  // The admin screens are real pages, not board views, so they carry an href and
+  // render as links; the rest switch the board's own view.
+  const canManageOrg = currentUser?.campusRole === "system_admin" || currentUser?.campusRole === "schedule_coordinator";
+  const navItems: { id: string; label: string; icon: typeof LayoutDashboard; count?: number; href?: string }[] = [
     { id: "overview", label: "نظرة عامة", icon: LayoutDashboard },
     { id: "schedule", label: "الجداول الدراسية", icon: CalendarDays },
     { id: "conflicts", label: "التعارضات", icon: ShieldCheck, count: totalConflicts },
     { id: "rooms", label: "القاعات والأماكن", icon: DoorOpen },
+    ...(canManageOrg ? [
+      { id: "org", label: "الأقسام والمجموعات", icon: Users, href: "/admin/org" },
+      { id: "catalog", label: "المحاضرون والمقررات", icon: BookOpen, href: "/admin/catalog" },
+      { id: "reports", label: "التقارير", icon: Activity, href: "/admin/reports" },
+    ] : []),
   ];
 
   if (!authReady) return <main className="auth-loading">جارٍ فتح مساحة الجداول…</main>;
@@ -334,7 +342,7 @@ export default function Home() {
         {currentUser?.campusRole === "system_admin" && <div className="admin-box"><div className="side-caption" style={{marginTop:22}}>إدارة النظام</div><a className="admin-create" href="/admin/accounts"><span>＋</span> إنشاء حساب جديد</a><nav className="side-nav admin-nav"><a className="nav-item" href="/admin/accounts"><Users size={18} /><span>إدارة الحسابات</span></a><a className="nav-item" href="/admin/review"><ShieldCheck size={18} /><span>مراجعة ونشر الجداول</span></a><a className="nav-item" href="/admin/rooms"><DoorOpen size={18} /><span>إدارة القاعات</span></a><a className="nav-item" href="/admin/students"><GraduationCap size={18} /><span>الطلاب المسجلون</span></a><a className="nav-item" href="/admin/import"><FileUp size={18} /><span>استيراد CSV</span></a><a className="nav-item" href="/admin/changelog"><History size={18} /><span>سجل التعديلات</span></a></nav></div>}
         <div className="side-caption side-label">القائمة الرئيسية</div>
         <nav className="side-nav">
-          {navItems.map(({ id, label, icon: Icon, count }) => <button key={id} aria-current={activeView === id ? "page" : undefined} className={`nav-item ${activeView === id ? "active" : ""}`} onClick={() => { setActiveView(id); setMobileNav(false); }}><Icon size={18} /><span>{label}</span>{count ? <span className="nav-count">{count}</span> : null}</button>)}
+          {navItems.map(({ id, label, icon: Icon, count, href }) => href ? <a key={id} className="nav-item" href={href}><Icon size={18} /><span>{label}</span></a> : <button key={id} aria-current={activeView === id ? "page" : undefined} className={`nav-item ${activeView === id ? "active" : ""}`} onClick={() => { setActiveView(id); setMobileNav(false); }}><Icon size={18} /><span>{label}</span>{count ? <span className="nav-count">{count}</span> : null}</button>)}
         </nav>
         <div className="side-divider" />
         <div className="side-caption">الأقسام المشاركة <span>{data.departments.length}</span></div>
