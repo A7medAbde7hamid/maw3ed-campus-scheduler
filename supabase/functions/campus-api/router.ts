@@ -907,6 +907,45 @@ export async function handler(request: Request): Promise<Response> {
     return reply({ room: updated });
   }
 
+  if (action === "department-save") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "تعديل الأقسام لمسؤول النظام فقط." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const short = typeof body.short === "string" ? body.short.trim().toUpperCase() : "";
+    const color = typeof body.color === "string" ? body.color.trim() : "";
+    if (name.length < 2 || name.length > 80 || !short || short.length > 8 || !/^#[0-9a-fA-F]{6}$/.test(color)) return reply({ error: "أدخل اسم القسم واختصاره ولونًا بصيغة #RRGGBB." }, 400);
+    const id = typeof body.id === "string" && body.id.trim() ? body.id.trim() : name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `dept-${Date.now()}`;
+    const existing = current.schedule.departments.find((item) => item.id === id);
+    if (!existing && current.schedule.departments.some((item) => item.short === short)) return reply({ error: "الاختصار مستخدم لقسم آخر." }, 409);
+    const department = { id, name, short, color };
+    const departments = existing ? current.schedule.departments.map((item) => item.id === id ? department : item) : [...current.schedule.departments, department];
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, departments } as Schedule, { previous: current.schedule, action: existing ? "department-update" : "department-create" });
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    return reply({ department });
+  }
+
+  if (action === "group-save") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "تعديل المجموعات لمسؤول النظام أو مسؤول الجدول." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const departmentId = typeof body.departmentId === "string" ? body.departmentId : "";
+    const year = Number(body.year);
+    const section = Number(body.section);
+    const bigGroup = body.bigGroup === undefined || body.bigGroup === "" ? undefined : Number(body.bigGroup);
+    if (!current.schedule.departments.some((item) => item.id === departmentId) || ![1, 2, 3, 4].includes(year) || !Number.isInteger(section) || section < 1 || section > 99 || (bigGroup !== undefined && (!Number.isInteger(bigGroup) || bigGroup < 1 || bigGroup > 99))) return reply({ error: "اختر القسم والفرقة ورقم السكشن بشكل صحيح." }, 400);
+    const id = typeof body.id === "string" && body.id.trim() ? body.id.trim() : `g-${departmentId}-${year}-${section}${bigGroup ? `-${bigGroup}` : ""}`;
+    const existing = current.schedule.groups.find((item) => item.id === id);
+    const clash = current.schedule.groups.find((item) => item.id !== id && item.departmentId === departmentId && item.year === year && item.section === section && (item.bigGroup ?? undefined) === bigGroup);
+    if (clash) return reply({ error: "هذه المجموعة موجودة بالفعل في نفس القسم." }, 409);
+    const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 80) : `الفرقة ${year}${bigGroup ? ` · المجموعة الكبيرة ${bigGroup}` : ""} · سكشن ${section}`;
+    const group = { id, departmentId, year: year as 1 | 2 | 3 | 4, section, ...(bigGroup ? { bigGroup } : {}), label };
+    const groups = existing ? current.schedule.groups.map((item) => item.id === id ? group : item) : [...current.schedule.groups, group];
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, groups } as Schedule, { previous: current.schedule, action: existing ? "group-update" : "group-create" });
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    return reply({ group });
+  }
+
   return reply({ error: "الإجراء غير معروف." }, 404);
 }
 
