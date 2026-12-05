@@ -1,5 +1,7 @@
 import { createClient, type User } from "npm:@supabase/supabase-js@2.118.0";
-import { demoData } from "./demo-data.ts";
+import { emptySchedule } from "./baseline.ts";
+import type { Schedule } from "./baseline.ts";
+import { resolveWindow } from "./rules.ts";
 import { SCHEDULE_RULES } from "./rules.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
@@ -30,7 +32,7 @@ const corsHeaders = {
 
 type Role = "system_admin" | "department_head" | "schedule_coordinator" | "student";
 type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean };
-type Schedule = typeof demoData;
+
 
 const encoder = new TextEncoder();
 type KeySet = { aes: CryptoKey; hmac: CryptoKey };
@@ -289,7 +291,7 @@ function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule[
 
 async function ensureScheduleSeed() {
   const { error } = await admin.from("campus_schedule").upsert({
-    id: "current", data: demoData, version: 1, updated_at: new Date().toISOString(), updated_by: null,
+    id: "current", data: emptySchedule, version: 1, updated_at: new Date().toISOString(), updated_by: null,
   }, { onConflict: "id", ignoreDuplicates: true });
   if (error) throw error;
 }
@@ -317,6 +319,7 @@ async function saveSchedule(userId: string, currentVersion: number, data: Schedu
 function validateSchedule(payload: any): string | null {
   if (!payload || !Array.isArray(payload.rooms) || !Array.isArray(payload.sessions) || !Array.isArray(payload.departments) || !Array.isArray(payload.groups)) return "بيانات الجدول غير مكتملة.";
   const ids = new Set<string>();
+  const window = resolveWindow(payload);
   if (payload.sessions.length > 3000 || payload.rooms.length > 500) return "حجم البيانات أكبر من المسموح.";
   for (const session of payload.sessions) {
     if (!session.id || ids.has(session.id)) return "يوجد رقم موعد مفقود أو مكرر.";
@@ -324,7 +327,7 @@ function validateSchedule(payload: any): string | null {
     const roomExists = payload.rooms.some((room: any) => room.id === session.roomId);
     const departmentExists = payload.departments.some((department: any) => department.id === session.departmentId);
     const group = payload.groups.find((candidate: any) => candidate.id === session.groupId);
-    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isInteger(session.start) || !Number.isInteger(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < SCHEDULE_RULES.minStart || session.end > SCHEDULE_RULES.maxEnd || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
+    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isInteger(session.start) || !Number.isInteger(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < window.start || session.end > window.end || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
   }
   return null;
 }
@@ -862,15 +865,29 @@ async function handler(request: Request): Promise<Response> {
 
   if (action === "settings-save") {
     if (profile.campus_role !== "system_admin") return reply({ error: "تعديل الإعدادات لمسؤول النظام فقط." }, 403);
-    const anchor = String(body.weekAnchor ?? "");
-    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(anchor) ? new Date(`${anchor}T00:00:00Z`) : null;
-    if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== anchor || anchor < "2020-01-01" || anchor > "2100-01-01") return reply({ error: "تاريخ بداية الأسبوع الأول غير صالح." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
-    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, weekAnchor: anchor } as any, { previous: current.schedule, action: "settings-save" });
+    const next = { ...current.schedule } as any;
+    if (body.weekAnchor !== undefined) {
+      const anchor = String(body.weekAnchor ?? "");
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(anchor) ? new Date(`${anchor}T00:00:00Z`) : null;
+      if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== anchor || anchor < "2020-01-01" || anchor > "2100-01-01") return reply({ error: "تاريخ بداية الأسبوع الأول غير صالح." }, 400);
+      next.weekAnchor = anchor;
+    }
+    if (body.windowStart !== undefined || body.windowEnd !== undefined) {
+      const start = Number(body.windowStart ?? resolveWindow(next).start);
+      const end = Number(body.windowEnd ?? resolveWindow(next).end);
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > 24 || end <= start) return reply({ error: "نافذة المواعيد غير صالحة: النهاية بعد البداية، وآخر ساعة 24." }, 400);
+      next.window = { start, end };
+    }
+    // A narrower window does not rewrite existing sessions; it only reports how
+    // many now sit outside it, so the admin sees the consequence before saving more.
+    const window = resolveWindow(next);
+    const outside = (next.sessions as any[]).filter((session) => session.start < window.start || session.end > window.end).length;
+    const saved = await saveSchedule(authUser.id, current.version, next as Schedule, { previous: current.schedule, action: "settings-save" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
-    await audit(authUser.id, "settings-save", anchor);
-    return reply({ saved: true, weekAnchor: anchor });
+    await audit(authUser.id, "settings-save", `${next.weekAnchor ?? ""} · نافذة ${window.start}-${window.end}`);
+    return reply({ saved: true, weekAnchor: next.weekAnchor, window, outside });
   }
 
   if (action === "schedule-transition") {

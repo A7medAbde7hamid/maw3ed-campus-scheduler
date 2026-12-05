@@ -1,5 +1,5 @@
 import { findConflicts, findWarnings } from "./conflicts";
-import { checkSessionTime, describeTimeIssue } from "./schedule-rules";
+import { checkSessionTime, describeTimeIssue, resolveWindow } from "./schedule-rules";
 import type { ScheduleData, Session } from "./types";
 
 // CSV import: parsing and validation live here, not inside the page, so the
@@ -55,8 +55,9 @@ export function parseImportCsv(csv: string, data: ScheduleData, idBase: string):
     if (!data.groups.some((group) => group.id === get("groupId") && group.departmentId === get("departmentId"))) errors.push("المجموعة غير معروفة لهذا القسم");
     if (!data.rooms.some((room) => room.id === get("roomId"))) errors.push("القاعة غير معروفة");
     if (day === undefined || day < 0 || day > 6) errors.push("اليوم غير صالح");
-    const timeIssue = checkSessionTime(start, end);
-    if (timeIssue) errors.push(describeTimeIssue(timeIssue));
+    const window = resolveWindow(data);
+    const timeIssue = checkSessionTime(start, end, window);
+    if (timeIssue) errors.push(describeTimeIssue(timeIssue, window));
     if (week !== undefined && week !== 1 && week !== 2) errors.push("الأسبوع 1 أو 2 أو فارغ");
     if (!SESSION_TYPES.includes(type)) errors.push("النوع: محاضرة أو سكشن أو معمل");
     let session: Session | undefined;

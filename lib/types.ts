@@ -11,4 +11,6 @@ export type Session = {
 };
 export type ScheduleData = {
   departments: Department[]; rooms: Room[]; sessions: Session[]; groups: StudyGroup[]; published: boolean; semester: string; weekAnchor?: string;
+  // The college working window for sessions, set by the system admin (default 08:00-22:00).
+  window?: { start: number; end: number };
 };
