@@ -19,7 +19,7 @@ recovery, plus four decisions only the college can make.
 | Edge function | rejects unauthenticated calls (401), no wildcard CORS | same document |
 | Audit trail | 71 rows covering account, schedule, calendar and delegation actions | `SELECT count(*)` on the audit table |
 | Change history | every schema change documented with a rollback line | `docs/CHANGELOG.md` |
-| Deployed-version visibility | `/api/version`, change log header, `health.build` | verified live at 13:33Z |
+| Deployed-version visibility | `/api/version`, change log header, `health.build` | `/api/version` answers on production with commit `f0f8bbb` and deployment `dpl_5TD6vaeLnRHqANqFRddhB6mMiPZZ`; `health.build` was verified at 13:33Z |
 
 ## Actions required before it is "ready" without qualification
 

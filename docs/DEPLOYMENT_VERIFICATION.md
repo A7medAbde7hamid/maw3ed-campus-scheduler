@@ -139,3 +139,14 @@ What this means:
 Manual step for the college, if the wait is not acceptable: upgrade the Vercel
 project to Pro, or wait for the allowance to reset and then use **Redeploy** on
 the newest commit in the Vercel dashboard.
+
+## Update, 2026-12-05 17:18 local
+
+The allowance came back within a couple of hours, not a day. A push at 14:18
+deployed `f0f8bbb` (deployment `dpl_5TD6vaeLnRHqANqFRddhB6mMiPZZ`, production,
+state success), and `/api/version` now answers with that commit.
+
+Confirmed on that build: `/admin` redirects to `/admin/buildings` (200, no 404
+page), `/admin/delegations` is 200, and the import screen reports an empty file
+instead of staying silent. The lesson stands: batch the pushes, and do not spend
+builds on empty retrigger commits.
