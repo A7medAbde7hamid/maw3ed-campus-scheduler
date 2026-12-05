@@ -99,7 +99,11 @@ export default function StudentsAdminPage() {
   }
   // Neutralise spreadsheet formulas: cells starting with = + - @ tab or CR get a leading apostrophe.
   const safe = (v: unknown) => { const t = String(v ?? ""); return /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; };
+  // A full export contains every national ID in clear text (brief phase 1,
+  // item 3): say so, and say it is recorded, before anything is written to disk.
+  const confirmFullExport = (kind: string) => window.confirm(`ملف ${kind} يحتوي الأرقام القومية كاملة لجميع الطلاب المطابقين للفلاتر.\n\nالتصدير مسجّل في سجل التعديلات باسم حسابك. احفظ الملف في مكان آمن.\n\nهل تريد المتابعة؟`);
   async function exportCsv() {
+    if (!confirmFullExport("CSV")) return;
     const r = await fetch("/api/admin/students", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ full: true, ...filterParams() }) });
     if (!r.ok) { setError("تعذر التصدير."); return; }
     const all: Student[] = await r.json();
@@ -111,6 +115,7 @@ export default function StudentsAdminPage() {
   }
   // The print view prints every filtered row, not just the page on screen.
   async function exportPdf() {
+    if (!confirmFullExport("PDF")) return;
     setPrintAll(true);
     setPrintRows([]);
     const r = await fetch("/api/admin/students", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ full: true, ...filterParams() }) });

@@ -5,6 +5,7 @@ import { decryptId, encryptId, hashId, validNationalId } from "./crypto.ts";
 import { audit, auditMany, cairoToday, rateLimited, recentCount, tooMany } from "./limits.ts";
 import { resolveWindow } from "./rules.ts";
 import { ONLINE_ROOM_ID, findIssues, findWarnings, maintenanceMatch, readSchedule, roomClosedFor, rosterName, saveSchedule, validateSchedule } from "./schedule-model.ts";
+import { applyPublishedProtection } from "./publish-guard.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
@@ -622,6 +623,10 @@ export async function handler(request: Request): Promise<Response> {
     const invalid = validateSchedule(body);
     if (invalid) return reply({ error: invalid }, 400);
     let next: Schedule;
+    // A save must never take a published appointment off the student portal
+    // (brief phase 1, item 7). Anything that changes a published appointment is
+    // reported back to the caller so the screen can warn and log it.
+    const publishedEdits: { id: string; title: string }[] = [];
     if (profile.campus_role !== "system_admin") {
       const dept = profile.department_id;
       if (!dept) return reply({ error: "حسابك غير مرتبط بقسم." }, 403);
@@ -637,11 +642,14 @@ export async function handler(request: Request): Promise<Response> {
       // Untouched sessions keep their status. Only new or edited ones go back to draft.
       const oldById = new Map(current.schedule.sessions.map((item: any) => [item.id, item]));
       const strip = (item: any) => JSON.stringify({ ...item, status: undefined, submittedBy: undefined, approvedBy: undefined, note: undefined });
-      const mine = body.sessions.filter((item: any) => inScope(item)).map((item: any) => {
+      const mineRaw = body.sessions.filter((item: any) => inScope(item)).map((item: any) => {
         const old: any = oldById.get(item.id);
         if (old && inScope(old) && strip(old) === strip(item)) return old;
         return { ...item, status: "draft", submittedBy: undefined, approvedBy: undefined };
       });
+      const guarded = applyPublishedProtection(current.schedule.sessions.filter(inScope) as any[], mineRaw as any[]);
+      publishedEdits.push(...guarded.publishedEdits);
+      const mine = guarded.sessions;
       const combined = [...theirs, ...mine];
       const serverView = { ...current.schedule, sessions: combined };
       const invalidMine = validateSchedule(serverView);
@@ -654,7 +662,9 @@ export async function handler(request: Request): Promise<Response> {
       if (issue) return reply({ error: "أصلح تعارضات الجدول قبل الحفظ.", conflicts: [issue] }, 409);
       const invalidPublish = body.sessions.some((session: any) => session.status === "published" && !["approved", "published"].includes(current.schedule.sessions.find((old) => old.id === session.id)?.status ?? ""));
       if (invalidPublish) return reply({ error: "يجب اعتماد الجدول من رئيس القسم قبل نشره." }, 409);
-      next = { ...body, weekAnchor: (current.schedule as any).weekAnchor } as Schedule;
+      const guardedAdmin = applyPublishedProtection(current.schedule.sessions as any[], body.sessions as any[]);
+      publishedEdits.push(...guardedAdmin.publishedEdits);
+      next = { ...body, sessions: guardedAdmin.sessions, weekAnchor: (current.schedule as any).weekAnchor } as Schedule;
     }
     // Repeated classes are reported back to the coordinator, never blocked
     // (owner decision, remediation brief section 6 rule 4).
@@ -679,6 +689,7 @@ export async function handler(request: Request): Promise<Response> {
         ...added.map((item: any) => ({ action: "session-add", target: label(item) })),
         ...removed.map((item: any) => ({ action: "session-delete", target: label(item) })),
         ...edited.map((item: any) => ({ action: "session-edit", target: label(item) })),
+        ...publishedEdits.map((item) => ({ action: "session-published-edit", target: `${item.title} (${item.id})` })),
         { action: "schedule-save", target: `النسخة ${current.version}: +${added.length} / -${removed.length} / ~${edited.length} من ${next.sessions.length} موعدًا` },
       ];
       auditLogged = await auditMany(authUser.id, rows);
@@ -686,7 +697,7 @@ export async function handler(request: Request): Promise<Response> {
       console.error("campus-api: change log failed", cause instanceof Error ? cause.message : String(cause));
       auditLogged = false;
     }
-    return reply({ saved: true, storage: "supabase", ...(warnings.length ? { warnings } : {}), ...(auditLogged ? {} : { warning: "تم حفظ الجدول، لكن سجل التغييرات لم يُكتب بالكامل. أبلغ مسؤول النظام." }) });
+    return reply({ saved: true, storage: "supabase", ...(warnings.length ? { warnings } : {}), ...(publishedEdits.length ? { publishedEdits } : {}), ...(auditLogged ? {} : { warning: "تم حفظ الجدول، لكن سجل التغييرات لم يُكتب بالكامل. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "session-online") {
