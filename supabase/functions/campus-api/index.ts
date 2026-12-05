@@ -8,13 +8,22 @@ const legacyServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 const secretKeyMap = Deno.env.get("SUPABASE_SECRET_KEYS");
 const secretKey = (secretKeyMap ? JSON.parse(secretKeyMap).default : undefined) ?? legacyServiceKey;
 if (!supabaseUrl || !publishableKey || !secretKey) throw new Error("Supabase function service configuration is missing.");
-const initialAdminEmail = "a7medabde7hamid@gmail.com";
+// The first administrator's address is configuration, never code: it lives in the
+// function's secrets as INITIAL_ADMIN_EMAIL and is compared on the server only.
+const initialAdminEmail = (Deno.env.get("INITIAL_ADMIN_EMAIL") ?? "").trim().toLowerCase();
 
 const mailer = createClient(supabaseUrl, publishableKey, { auth: { autoRefreshToken: false, persistSession: false } });
 const portalOrigins = ["https://maw3ed-student-portal.vercel.app"];
 const admin = createClient(supabaseUrl, secretKey, { auth: { autoRefreshToken: false, persistSession: false } });
+// Only the college's own applications may call this function from a browser.
+// The allow-origin header is set per request in withCors(), so a page on any
+// other site gets no header and the browser refuses to hand it the response.
+const officialOrigins = new Set([
+  "https://maw3ed-campus-scheduler.vercel.app",
+  "https://maw3ed-student-portal.vercel.app",
+  ...(Deno.env.get("EXTRA_ALLOWED_ORIGINS") ?? "").split(",").map((value) => value.trim()).filter(Boolean),
+]);
 const corsHeaders = {
-  "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, apikey, content-type, x-client-info",
   "access-control-allow-methods": "POST, OPTIONS",
 };
@@ -24,36 +33,70 @@ type Profile = { id: string; email: string; display_name: string; campus_role: R
 type Schedule = typeof demoData;
 
 const encoder = new TextEncoder();
-let cryptoKeys: { aes: CryptoKey; hmac: CryptoKey } | null = null;
-async function keys() {
-  if (cryptoKeys) return cryptoKeys;
+type KeySet = { aes: CryptoKey; hmac: CryptoKey };
+let legacyKeys: KeySet | null = null;
+let currentKeys: KeySet | null = null;
+
+function secretBytes() {
   const raw = Deno.env.get("NATIONAL_ID_KEY");
   if (!raw) throw new Error("NATIONAL_ID_KEY missing");
-  const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
-  cryptoKeys = {
+  return Uint8Array.from(atob(raw), (c) => c.charCodeAt(0));
+}
+
+// v1: the secret used directly as an AES key and as an HMAC key. It is kept only
+// so rows written before the split can still be read; nothing new is written
+// with it.
+async function legacyKeySet(): Promise<KeySet> {
+  if (legacyKeys) return legacyKeys;
+  const bytes = secretBytes();
+  legacyKeys = {
     aes: await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]),
     hmac: await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]),
   };
-  return cryptoKeys;
+  return legacyKeys;
+}
+
+// v2: two independent keys derived from the same secret with HKDF, so the key
+// that encrypts a national ID is not the key that signs its hash. The stored
+// value carries a "v2:" prefix, which is how decryption knows which key to use.
+async function currentKeySet(): Promise<KeySet> {
+  if (currentKeys) return currentKeys;
+  const base = await crypto.subtle.importKey("raw", secretBytes(), "HKDF", false, ["deriveKey"]);
+  const salt = encoder.encode("maw3ed.national-id.v2");
+  const aes = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("aes-256-gcm") },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+  );
+  const hmac = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("hmac-sha256") },
+    base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"],
+  );
+  currentKeys = { aes, hmac };
+  return currentKeys;
 }
 const b64 = (buffer: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(buffer)));
 async function encryptId(value: string) {
-  const { aes } = await keys();
+  const { aes } = await currentKeySet();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, encoder.encode(value));
-  return `${b64(iv)}.${b64(cipher)}`;
+  return `v2:${b64(iv)}.${b64(cipher)}`;
 }
 async function decryptId(value?: string | null) {
   if (!value) return "";
   try {
-    const { aes } = await keys();
-    const [iv, data] = value.split(".");
+    const isCurrent = value.startsWith("v2:");
+    const { aes } = isCurrent ? await currentKeySet() : await legacyKeySet();
+    const [iv, data] = (isCurrent ? value.slice(3) : value).split(".");
     const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: Uint8Array.from(atob(iv), (c) => c.charCodeAt(0)) }, aes, Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
     return new TextDecoder().decode(plain);
   } catch (error) { console.error("national id decrypt failed", error instanceof Error ? error.message : "unknown"); throw new Error("decrypt-failed"); }
 }
+// The hash is the uniqueness index for a national ID: it is compared against
+// rows written years ago, so it keeps the original derivation. Moving it to the
+// v2 key would stop every existing row from matching until a backfill runs, and
+// that backfill needs the decryption key and an approved migration.
 async function hashId(value: string) {
-  const { hmac } = await keys();
+  const { hmac } = await legacyKeySet();
   return b64(await crypto.subtle.sign("HMAC", hmac, encoder.encode(value)));
 }
 function validNationalId(id: string) {
@@ -279,7 +322,7 @@ function validateSchedule(payload: any): string | null {
 }
 
 async function handler(request: Request): Promise<Response> {
-  if (request.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (request.method !== "POST") return reply({ error: "طريقة الطلب غير مدعومة." }, 405);
   const body = await request.json().catch(() => null);
   if (!body || typeof body.action !== "string") return reply({ error: "الطلب غير مكتمل." }, 400);
@@ -290,6 +333,16 @@ async function handler(request: Request): Promise<Response> {
     if (error || !data) return reply({ error: "قاعدة البيانات لم تكتمل تهيئتها." }, 503);
     return reply({ initialized: data.initialized });
   }
+  // Lets the first-admin form ask the server whether this address may create the
+  // initial administrator, without the address ever reaching the browser bundle.
+  if (action === "bootstrap-check") {
+    if (await rateLimited("bootstrap-check", 60, 600)) return tooMany();
+    await admin.from("campus_rate_limit").insert({ bucket: "bootstrap-check" });
+    const email = String(body.email ?? "").trim().toLowerCase();
+    if (!initialAdminEmail) return reply({ allowed: false, error: "لم يضبط الخادم بريد مسؤول النظام الأول (INITIAL_ADMIN_EMAIL)." }, 503);
+    return reply({ allowed: Boolean(email) && email === initialAdminEmail });
+  }
+
   if (action === "health") {
     const [schedule, setup] = await Promise.all([
       admin.from("campus_schedule").select("id").eq("id", "current").maybeSingle(),
@@ -877,12 +930,25 @@ async function handler(request: Request): Promise<Response> {
   return reply({ error: "الإجراء غير معروف." }, 404);
 }
 
+// The allow-origin header is decided per request: only the college's own
+// origins get one, everything else gets no header and the browser blocks it.
+function withCors(request: Request, response: Response) {
+  const origin = request.headers.get("origin");
+  const headers = new Headers(response.headers);
+  headers.delete("access-control-allow-origin");
+  if (origin && officialOrigins.has(origin)) headers.set("access-control-allow-origin", origin);
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
+}
+
 Deno.serve(async (request) => {
-  try { return await handler(request); }
+  let response: Response;
+  try { response = await handler(request); }
   catch (error) {
     console.error("campus-api failure", error);
-    return reply({ error: "تعذر إكمال العملية. حاول مرة أخرى أو تواصل مع مسؤول النظام." }, 500);
+    response = reply({ error: "تعذر إكمال العملية. حاول مرة أخرى أو تواصل مع مسؤول النظام." }, 500);
   }
+  return withCors(request, response);
 });
 
 

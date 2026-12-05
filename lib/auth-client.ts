@@ -61,8 +61,14 @@ export const authClient = {
   },
   async signOut() { return supabaseBrowser.auth.signOut(); },
   async signUpFirstAdmin({ name, email, password }: { name: string; email: string; password: string }) {
-    if (email.trim().toLowerCase() !== "a7medabde7hamid@gmail.com") {
-      return { error: { message: "هذا البريد غير مخول بإنشاء مسؤول النظام الأول." }, needsConfirmation: false };
+    // Who may create the first administrator is decided by the server
+    // (INITIAL_ADMIN_EMAIL in the function's secrets), so no address is baked
+    // into the bundle.
+    const check = await fetch("/api/bootstrap/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) })
+      .then((response) => response.json())
+      .catch(() => null);
+    if (!check?.allowed) {
+      return { error: { message: check?.error ?? "هذا البريد غير مخول بإنشاء مسؤول النظام الأول." }, needsConfirmation: false };
     }
     const result = await supabaseBrowser.auth.signUp({
       email,

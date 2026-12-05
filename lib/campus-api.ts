@@ -16,6 +16,11 @@ export async function callCampusApi(action: string, request?: Request) {
   return invoke("/functions/v1/campus-api", { ...input, action }, session.access_token);
 }
 
+export async function callPublicCampusApiWith(action: string, input: Record<string, unknown>) {
+  if (!apiUrl || !publishableKey) return NextResponse.json({ error: "اتصال قاعدة بيانات Supabase غير مكتمل." }, { status: 503 });
+  return invoke("/functions/v1/campus-api", { ...input, action });
+}
+
 export async function callPublicCampusApi(action: string) {
   if (!apiUrl || !publishableKey) return NextResponse.json({ error: "اتصال قاعدة بيانات Supabase غير مكتمل." }, { status: 503 });
   return invoke("/functions/v1/campus-api", { action });
