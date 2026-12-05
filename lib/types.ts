@@ -1,6 +1,6 @@
 export type Department = { id: string; name: string; short: string; color: string };
 export type Room = {
-  id: string; name: string; building: string; capacity?: number; state: "available" | "maintenance"; note?: string;
+  id: string; name: string; building: string; capacity?: number; kind?: "قاعة" | "معمل" | "سكشن"; state: "available" | "maintenance"; note?: string;
   maintenance?: { id: string; startDate: string; endDate: string; reason: string; recordedBy: string }[];
 };
 export type StudyGroup = { id: string; departmentId: string; year: 1 | 2 | 3 | 4; section: number; bigGroup?: number; label: string };

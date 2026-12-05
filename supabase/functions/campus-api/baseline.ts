@@ -7,7 +7,7 @@
 export type Department = { id: string; name: string; short: string; color: string };
 
 export type Room = {
-  id: string; name: string; building: string; capacity?: number; state: "available" | "maintenance"; note?: string;
+  id: string; name: string; building: string; capacity?: number; kind?: "قاعة" | "معمل" | "سكشن"; state: "available" | "maintenance"; note?: string;
   maintenance?: { id: string; startDate: string; endDate: string; reason: string; recordedBy: string }[];
 };
 

@@ -887,6 +887,26 @@ export async function handler(request: Request): Promise<Response> {
     return reply({ room }, 201);
   }
 
+  if (action === "room-update") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "تعديل بيانات الأماكن لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id.trim().toUpperCase() : "";
+    if (!id) return reply({ error: "حدّد القاعة المطلوب تعديلها." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const existing = current.schedule.rooms.find((room) => room.id.toUpperCase() === id) as any;
+    if (!existing) return reply({ error: "القاعة غير موجودة." }, 404);
+    const name = typeof body.name === "string" && body.name.trim() ? body.name.trim() : existing.name;
+    const building = typeof body.building === "string" ? body.building : existing.building;
+    const kind = body.kind === undefined ? existing.kind : body.kind;
+    let capacity: number | undefined = existing.capacity;
+    if (body.capacity !== undefined) capacity = body.capacity === null || body.capacity === "" ? undefined : Number(body.capacity);
+    if (name.length > 80 || !["A", "G", "D", "F", "C", "Online"].includes(building) || (kind !== undefined && !["قاعة", "معمل", "سكشن"].includes(kind)) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل اسمًا ومبنى ونوعًا وسعة منطقية (1 إلى 2000)." }, 400);
+    const updated = { ...existing, name, building, capacity, ...(kind === undefined ? {} : { kind }) };
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: current.schedule.rooms.map((room) => room.id.toUpperCase() === id ? updated : room) } as Schedule, { previous: current.schedule, action: "room-update" });
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    return reply({ room: updated });
+  }
+
   return reply({ error: "الإجراء غير معروف." }, 404);
 }
 
