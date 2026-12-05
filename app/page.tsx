@@ -328,6 +328,7 @@ export default function Home() {
       { id: "org", label: "الأقسام والمجموعات", icon: Users, href: "/admin/org" },
       { id: "catalog", label: "المحاضرون والمقررات", icon: BookOpen, href: "/admin/catalog" },
       { id: "reports", label: "التقارير", icon: Activity, href: "/admin/reports" },
+      ...(currentUser?.campusRole === "system_admin" ? [{ id: "archive", label: "أرشيف الفصول", icon: History, href: "/admin/archive" }] : []),
     ] : []),
   ];
 

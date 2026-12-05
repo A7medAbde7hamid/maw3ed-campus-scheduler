@@ -1018,6 +1018,51 @@ export async function handler(request: Request): Promise<Response> {
     return reply({ imported: true, lecturers: newLecturers.length, courses: newCourses.length });
   }
 
+  if (action === "archive-list") {
+    const { data: rows, error: rowsError } = await admin.from("campus_schedule_archive").select("id,label,semester,session_count,created_at,created_by").order("created_at", { ascending: false }).limit(50);
+    if (rowsError) return reply({ error: "تعذر تحميل الأرشيف." }, 500);
+    const actorIds = [...new Set((rows ?? []).map((row: any) => row.created_by).filter(Boolean))];
+    const { data: people } = actorIds.length ? await admin.from("campus_profiles").select("id,display_name").in("id", actorIds) : { data: [] as any[] };
+    const names = new Map((people ?? []).map((person: any) => [person.id, person.display_name]));
+    return reply((rows ?? []).map((row: any) => ({ id: row.id, label: row.label, semester: row.semester, sessionCount: row.session_count, createdAt: row.created_at, createdBy: row.created_by ? names.get(row.created_by) ?? "حساب محذوف" : "النظام" })));
+  }
+
+  if (action === "archive-create") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "أرشفة الجدول لمسؤول النظام فقط." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const label = typeof body.label === "string" && body.label.trim() ? body.label.trim().slice(0, 120) : `${current.schedule.semester || "فصل"} · ${cairoToday()}`;
+    const { data: row, error: insertError } = await admin.from("campus_schedule_archive").insert({ label, semester: current.schedule.semester ?? null, session_count: current.schedule.sessions.length, payload: current.schedule, created_by: authUser.id }).select("id,label,semester,session_count,created_at").maybeSingle();
+    if (insertError) return reply({ error: "تعذر إنشاء نسخة الأرشيف." }, 500);
+    await audit(authUser.id, "archive-create", label);
+    return reply({ archive: { id: row?.id, label: row?.label, semester: row?.semester, sessionCount: row?.session_count, createdAt: row?.created_at, createdBy: profile.display_name } }, 201);
+  }
+
+  if (action === "archive-restore") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "استعادة الأرشيف لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    const { data: row, error: rowError } = await admin.from("campus_schedule_archive").select("id,label,payload").eq("id", id).maybeSingle();
+    if (rowError || !row) return reply({ error: "نسخة الأرشيف غير موجودة." }, 404);
+    const issue = validateSchedule(row.payload);
+    if (issue) return reply({ error: `نسخة الأرشيف غير صالحة: ${issue}` }, 409);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const saved = await saveSchedule(authUser.id, current.version, row.payload as Schedule, { previous: current.schedule, action: "schedule-archive-restore" });
+    if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    await audit(authUser.id, "archive-restore", row.label);
+    return reply({ restored: true, label: row.label });
+  }
+
+  if (action === "archive-delete") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "حذف نسخة أرشيف لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) return reply({ error: "حدّد النسخة المطلوب حذفها." }, 400);
+    const { error: deleteError } = await admin.from("campus_schedule_archive").delete().eq("id", id);
+    if (deleteError) return reply({ error: "تعذر حذف النسخة." }, 500);
+    await audit(authUser.id, "archive-delete", id);
+    return reply({ deleted: true });
+  }
+
   return reply({ error: "الإجراء غير معروف." }, 404);
 }
 
