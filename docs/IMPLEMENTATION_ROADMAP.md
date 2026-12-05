@@ -49,9 +49,21 @@ Done so far in Phase 2:
 - Excel and printable PDF export of the timetable (`lib/export.ts`) — `fc44077`.
 - Change log labels for the newer audit actions — `08ce2f8`.
 
-Still open in Phase 2: bulk editing, department/group editing UI, creator
-assignment clarity, approval workflow polish, responsive grid. Capacity warnings
-need a per-group student count, which the schedule does not carry yet.
+Done in Phase 2 as well: bulk editing, the department and group screens, creator
+scope in the account menu, operational reports, and the change-log labels. Open:
+approval-button polish, and the responsive board on phones (the off-canvas
+sidebar was taken out of the page width, but the emulated mobile viewport in the
+cloud browser did not change the layout viewport, so the phone layout is not yet
+verified visually).
+
+## Phase 3 progress
+
+- Lecturer and course records: `campus_lecturers` and `campus_courses` tables with
+  read-only RLS, `/admin/catalog` screen, `lecturer-save` and `course-save`
+  actions, and `catalog-import` that previews how many names and codes the
+  current schedule would bring in (14 instructors, 8 courses today) before the
+  college commits the import. Sessions keep their free-text fields until the
+  records are linked.
 
 ## Phase 3 — medium-term (1-3 months)
 
