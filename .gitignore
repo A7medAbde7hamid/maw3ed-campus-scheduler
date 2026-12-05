@@ -5,3 +5,7 @@ node_modules
 *.tsbuildinfo
 coverage
 .presentation-build
+
+# Supabase CLI working files
+supabase/.temp/
+.supabase/
