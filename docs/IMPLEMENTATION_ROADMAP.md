@@ -100,6 +100,11 @@ turnaround); advanced import/export; version management UI; student calendar vie
   periods as dates, with an admin screen that also lists the sessions landing on
   each of them. Nothing is moved automatically: the coordinator decides.
 
+- Admin MFA: the project already has TOTP enabled in Supabase Auth, and
+  `/admin/security` lets a staff account enroll, verify and remove an authenticator.
+  Requiring a second factor for admin roles is a policy switch left to the college;
+  enrolling alone does not lock anyone out.
+
 ## Phase 4 — long-term
 
 Academic calendar (holidays, closures), administrative MFA rollout, approval
