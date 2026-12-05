@@ -114,12 +114,13 @@ constraints are complete.
 
 ## Known gaps
 
-- The board is not usable on a phone-width screen. Measured offline at a narrow
-  viewport: the timetable canvas (inline min-width by lane count) widened the page
-  by ~164px. Fixed by making `.schedule-column` a scroll container at <=900px.
-  A second overflow of about 160px remains and is not yet identified; the narrow
-  pass is still open. (The cloud browser cannot produce a true narrow viewport and
-  the site refuses framing, so the check renders the live DOM and CSS offline.)
+- Narrow screens: the board used to overflow sideways. Two causes, both fixed: the
+  timetable canvas (inline min-width by lane count) now scrolls inside
+  `.schedule-column`, and the five heading buttons wrap into a two-column grid
+  instead of pushing the page. Measured offline after the fix: document scrollWidth
+  equals the viewport width with no element left of the edge. Still unverified at a
+  true 390px: headless Chrome enforces a ~485px minimum window, and the cloud
+  browser cannot produce a narrow viewport, so 390px remains an open check.
 
 ## Not in scope (documented refusals)
 

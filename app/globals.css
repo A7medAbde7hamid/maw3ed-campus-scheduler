@@ -41,3 +41,8 @@
 /* Narrow screens: the timetable canvas has an inline min-width sized by its lanes,
    so it must scroll inside its own column instead of widening the whole page. */
 @media(max-width:900px){.schedule-column{min-width:0;overflow-x:auto}.content-grid,.page-content{min-width:0}}
+
+/* The heading actions are five buttons in one row; on a narrow screen they wrap
+   into a two-column grid instead of pushing the page sideways. */
+@media(max-width:900px){.heading-actions{flex-wrap:wrap;min-width:0}.heading-actions .button{min-width:0}}
+@media(max-width:640px){.heading-actions .button{flex:1 1 calc(50% - 5px)}}
