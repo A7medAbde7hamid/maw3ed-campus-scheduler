@@ -45,21 +45,6 @@ export default function ApprovalsPage() {
   const remote = useRemoteData<ScheduleData>(authorised ? "/api/schedule" : null, parseSchedule);
   const data = remote.data;
   useEffect(() => { if (isPending) return; if (!session) router.replace("/login"); else if (!authorised) router.replace(role === "system_admin" ? "/admin/review" : "/"); }, [isPending, router, session, authorised, role]);
-  async function decide(action: Transition, id: string | string[], note = "يرجى مراجعة الجدول وإعادة إرساله.") {
-    const ids = Array.isArray(id) ? id : [id];
-    setBusyDecision(true);
-    try {
-      const response = await fetch("/api/schedule", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, sessionIds: ids, note }) });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) { setMessage(result.error ?? "تعذر تنفيذ القرار."); return; }
-      setMessage(action === "approve" ? "تم اعتماد الموعد." : action === "publish" ? "نُشر الموعد وأصبح ظاهرًا للطلاب." : action === "return" ? "أُعيد الموعد لمنشئ الجدول للتعديل." : "تم تنفيذ المراجعة.");
-      await remote.reload();
-    } catch { setMessage("تعذر تنفيذ القرار. تحقق من الاتصال ثم حاول مرة أخرى."); }
-    finally { setBusyDecision(false); }
-  }
-  if (isPending || !session || !authorised) return <main className="auth-loading">جارٍ التحقق من صلاحية الاعتماد…</main>;
-  if (remote.status === "loading" || remote.status === "idle" || !data) return <main className="auth-loading"><DataState tone={remote.status === "error" ? "error" : "loading"} message={remote.status === "error" ? "تعذر تحميل طلبات الاعتماد. تأكد من اتصالك ثم حاول مرة أخرى." : "جارٍ تحميل طلبات الاعتماد…"} onRetry={remote.status === "error" ? remote.reload : undefined}/></main>;
-  const department = data.departments.find((item) => item.id === user?.departmentId);
   // Approval delegation: a head can name a colleague to approve while he is away.
   const [delegations, setDelegations] = useState<{ id: string; startsOn: string; endsOn: string; active: boolean; delegate: string; delegator: string; note?: string | null }[]>([]);
   const [delegationDraft, setDelegationDraft] = useState({ delegateEmail: "", startsOn: "", endsOn: "", note: "" });
@@ -81,6 +66,21 @@ export default function ApprovalsPage() {
     if (refreshed?.delegations) setDelegations(refreshed.delegations);
     return true;
   }
+  async function decide(action: Transition, id: string | string[], note = "يرجى مراجعة الجدول وإعادة إرساله.") {
+    const ids = Array.isArray(id) ? id : [id];
+    setBusyDecision(true);
+    try {
+      const response = await fetch("/api/schedule", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, sessionIds: ids, note }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) { setMessage(result.error ?? "تعذر تنفيذ القرار."); return; }
+      setMessage(action === "approve" ? "تم اعتماد الموعد." : action === "publish" ? "نُشر الموعد وأصبح ظاهرًا للطلاب." : action === "return" ? "أُعيد الموعد لمنشئ الجدول للتعديل." : "تم تنفيذ المراجعة.");
+      await remote.reload();
+    } catch { setMessage("تعذر تنفيذ القرار. تحقق من الاتصال ثم حاول مرة أخرى."); }
+    finally { setBusyDecision(false); }
+  }
+  if (isPending || !session || !authorised) return <main className="auth-loading">جارٍ التحقق من صلاحية الاعتماد…</main>;
+  if (remote.status === "loading" || remote.status === "idle" || !data) return <main className="auth-loading"><DataState tone={remote.status === "error" ? "error" : "loading"} message={remote.status === "error" ? "تعذر تحميل طلبات الاعتماد. تأكد من اتصالك ثم حاول مرة أخرى." : "جارٍ تحميل طلبات الاعتماد…"} onRetry={remote.status === "error" ? remote.reload : undefined}/></main>;
+  const department = data.departments.find((item) => item.id === user?.departmentId);
   const can = (item: ScheduleData["sessions"][number], transition: Transition) => transitionAllowed(
     { role: role as ScheduleRole, sameDepartment: item.departmentId === user?.departmentId, coversYear: true },
     transition,
