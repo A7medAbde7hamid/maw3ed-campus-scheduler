@@ -14,7 +14,7 @@ import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./p
 import { delegatedDepartments } from "./delegation.ts";
 
 // Bump this on every deploy of the function.
-const API_BUILD = "2026-12-05.4";
+const API_BUILD = "2026-12-05.5";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
 import type { Schedule } from "./baseline.ts";
@@ -140,7 +140,7 @@ export async function handler(request: Request): Promise<Response> {
     if (!claim) { await admin.auth.admin.deleteUser(userId); return reply({ error: codeError }, 409); }
     const { error: profileError } = await admin.from("campus_profiles").insert({ id: userId, email, display_name: officialName, campus_role: "student", department_id: departmentId, group_id: groupId, active: true });
     if (profileError) { await rollback(); return reply({ error: genericError }, 409); }
-    const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id_enc: await encryptId(nationalId), national_id_hash: idHash, student_code: studentCode });
+    const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id_enc: await encryptId(nationalId), national_id_hash: idHash, national_id_last4: nationalId.slice(-4), student_code: studentCode });
     if (privateError) { await rollback(); return reply({ error: genericError }, 409); }
     const origin = request.headers.get("origin");
     const redirectTo = `${origin && portalOrigins.includes(origin) ? origin : portalOrigins[0]}/`;

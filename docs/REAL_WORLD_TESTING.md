@@ -78,3 +78,27 @@ the approvals page was rendered at desktop width only.
 1. Student portal matrix above, with the demo student account.
 2. Mobile pass at 390 px with a real device or a device-emulation session.
 3. The published-schedule workflow, once staging or a window exists.
+
+## Student self-registration, end to end (2026-12-05 18:25 local)
+
+Run against production with the college's approval, on a temporary code so no
+real student's row was touched, and removed afterwards.
+
+| Step | Result |
+| --- | --- |
+| Insert a temporary registry row `9999999` (department `ai`, group `ai-y2-g1`) | created; registry count 584 |
+| `student-register` with that code, a typed name, a test address, a password and a valid 14-digit national ID | `{"created":true,"confirmationSent":true}` |
+| Sign in with those credentials before confirming the email | refused: `400 email_not_confirmed` — the account cannot be used until the address is confirmed |
+| Register a second time with the same code | refused with the same generic message a wrong code gets, so nothing hints whether a code exists |
+| Rows created | profile with the **roster** name (`طالب تجربة مؤقت`), not the typed one; role `student`; department and group taken from the registry row; `claimed_by` points at the new user; national ID stored encrypted |
+| Cleanup | auth user deleted, temporary registry row deleted |
+| After cleanup | registry back to 583 codes, 1 claimed (the pre-existing one), no profile and no auth user left with the test address |
+
+Found and fixed while testing: `national_id_last4` was left empty at
+registration, so a self-registered student showed a blank last-4 in the admin
+list until the backfill ran. Registration now writes it (`build 2026-12-05.5`).
+
+Not covered: whether the confirmation message actually lands in an inbox. The
+function reports `confirmationSent: true`, which means Supabase accepted it for
+delivery through the Brevo SMTP already configured on the project; the test
+address was a placeholder and was never opened.
