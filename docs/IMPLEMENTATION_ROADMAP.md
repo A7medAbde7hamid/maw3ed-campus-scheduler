@@ -114,11 +114,12 @@ constraints are complete.
 
 ## Known gaps
 
-- The board is not usable on a phone-width screen: rendered at 390px the content
-  overflows and is clipped on the left, and the timetable collapses into a narrow
-  strip. Verified by rendering the live DOM and CSS at 390px offline (the cloud
-  browser cannot produce a true narrow viewport, and the site refuses framing).
-  A responsive pass is still to do.
+- The board is not usable on a phone-width screen. Measured offline at a narrow
+  viewport: the timetable canvas (inline min-width by lane count) widened the page
+  by ~164px. Fixed by making `.schedule-column` a scroll container at <=900px.
+  A second overflow of about 160px remains and is not yet identified; the narrow
+  pass is still open. (The cloud browser cannot produce a true narrow viewport and
+  the site refuses framing, so the check renders the live DOM and CSS offline.)
 
 ## Not in scope (documented refusals)
 
