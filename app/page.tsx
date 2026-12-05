@@ -289,6 +289,9 @@ export default function Home() {
   }
 
   const roleLabel = currentUser?.campusRole === "system_admin" ? "مسؤول النظام" : currentUser?.campusRole === "schedule_coordinator" ? "مسؤول الجداول العام" : currentUser?.campusRole === "department_head" ? "رئيس القسم" : currentUser?.campusRole === "department_officer" ? "مسؤول جداول القسم" : currentUser?.campusRole === "schedule_creator" ? "منشئ الجدول" : "مستخدم الكلية";
+  // A schedule creator only works on the years assigned to them; showing those
+  // years is what makes that scope visible instead of a hidden filter.
+  const scopeLabel = currentUser?.campusRole === "schedule_creator" && currentUser.scheduleYears?.length ? `الفرقة ${[...currentUser.scheduleYears].sort().join("، ")}` : "";
   const submittedCount = data.sessions.filter((x) => x.status === "submitted" && (!scopeDept || x.departmentId === scopeDept)).length;
   const draftCount = data.sessions.filter((x) => x.status === "draft" && (!scopeDept || x.departmentId === scopeDept)).length;
   // Notifications are rows written by the workflow steps, not derived counts:
@@ -336,7 +339,7 @@ export default function Home() {
         <div className="side-divider" />
         <div className="side-caption">الأقسام المشاركة <span>{data.departments.length}</span></div>
         <div className="department-list">{data.departments.map((item) => <button key={item.id} className="department-row" onClick={() => { setDepartment(department === item.id ? "all" : item.id); setActiveView("schedule"); }}><i style={{ background: item.color }} /><span>{item.name}</span><small>{data.sessions.filter((session) => session.departmentId === item.id).length}</small></button>)}</div>
-        <div className="side-bottom"><button className="help-link" onClick={() => setHelpOpen(true)}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">{(currentUser?.name ?? "م").trim().slice(0,1).toUpperCase()}</div><div><strong>{currentUser?.name ?? "مستخدم الكلية"}</strong><span>{roleLabel}</span></div><button aria-label="تسجيل الخروج" onClick={() => { authClient.signOut().then(() => router.replace("/login")); }}><LogOut size={16}/></button></div></div>
+        <div className="side-bottom"><button className="help-link" onClick={() => setHelpOpen(true)}><CircleHelp size={17} /><span>مركز المساعدة</span></button><div className="user-chip"><div className="avatar">{(currentUser?.name ?? "م").trim().slice(0,1).toUpperCase()}</div><div><strong>{currentUser?.name ?? "مستخدم الكلية"}</strong><span>{roleLabel}{scopeLabel ? ` · ${scopeLabel}` : ""}</span></div><button aria-label="تسجيل الخروج" onClick={() => { authClient.signOut().then(() => router.replace("/login")); }}><LogOut size={16}/></button></div></div>
       </aside>
 
       <section className="main-area">
