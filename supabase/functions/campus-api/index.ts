@@ -87,8 +87,67 @@ async function recentCount(bucket: string, windowSeconds: number) {
   const { count } = await admin.from("campus_rate_limit").select("id", { count: "exact", head: true }).eq("bucket", bucket).gte("created_at", new Date(Date.now() - windowSeconds * 1000).toISOString());
   return count ?? 0;
 }
+// Audit writes never block the operation they describe, but a failed write is
+// no longer swallowed: it is logged, and the callers that matter report it back
+// to the caller as a warning instead of pretending everything was recorded.
 async function audit(actor: string | null, action: string, target?: string) {
-  await admin.from("campus_audit_log").insert({ actor, action, target: target ?? null });
+  const { error } = await admin.from("campus_audit_log").insert({ actor, action, target: target ?? null });
+  if (error) console.error("campus-api: audit insert failed", action, error.message);
+  return !error;
+}
+
+// One row per change, inserted in batches instead of one round trip per row, and
+// without the old 20-row cap that silently dropped the rest of a bulk import.
+async function auditMany(actor: string | null, rows: { action: string; target: string }[]) {
+  if (!rows.length) return true;
+  for (let index = 0; index < rows.length; index += 200) {
+    const batch = rows.slice(index, index + 200).map((row) => ({ actor, action: row.action, target: row.target }));
+    const { error } = await admin.from("campus_audit_log").insert(batch);
+    if (error) {
+      console.error("campus-api: audit batch failed", rows.length, error.message);
+      return false;
+    }
+  }
+  return true;
+}
+
+// Schedule history (DATA-01). The table comes from the prepared migration
+// 20261205090000_schedule_history.sql. Until that migration is applied the
+// insert fails with "relation does not exist"; that is detected once and
+// history is then skipped, so a missing table can never break a save.
+const HISTORY_KEEP = 30;
+let historyTableMissing = false;
+
+async function recordHistory(entry: { version: number; newVersion: number; snapshot: unknown; actor: string | null; action: string }) {
+  if (historyTableMissing) return false;
+  const sessions = Array.isArray((entry.snapshot as { sessions?: unknown[] })?.sessions) ? (entry.snapshot as { sessions: unknown[] }).sessions.length : 0;
+  const { error } = await admin.from("campus_schedule_history").insert({
+    version: entry.version,
+    new_version: entry.newVersion,
+    snapshot: entry.snapshot,
+    session_count: sessions,
+    actor: entry.actor,
+    action: entry.action,
+  });
+  if (error) {
+    if (error.code === "42P01" || error.code === "PGRST205") {
+      historyTableMissing = true;
+      console.warn("campus-api: schedule history table missing; history disabled until the migration is applied");
+    } else {
+      console.error("campus-api: schedule history insert failed", error.message);
+    }
+    return false;
+  }
+  await pruneHistory();
+  return true;
+}
+
+// Retention: keep the newest 30 snapshots. A snapshot is a full schedule, so the
+// ceiling matters; 30 covers a term of edits and stays under a few megabytes.
+async function pruneHistory() {
+  const { data, error } = await admin.from("campus_schedule_history").select("id").order("created_at", { ascending: false }).range(HISTORY_KEEP, HISTORY_KEEP + 99);
+  if (error || !data?.length) return;
+  await admin.from("campus_schedule_history").delete().in("id", data.map((row) => row.id));
 }
 const cairoToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" });
 const tooMany = () => reply({ error: "محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى." }, 429);
@@ -193,12 +252,15 @@ async function readSchedule() {
   return { schedule: schedule as Schedule, version: Number(data.version ?? 1) };
 }
 
-async function saveSchedule(userId: string, currentVersion: number, data: Schedule) {
+async function saveSchedule(userId: string, currentVersion: number, data: Schedule, options?: { previous?: Schedule; action?: string }) {
   const { data: saved, error } = await admin.from("campus_schedule")
     .update({ data, version: currentVersion + 1, updated_at: new Date().toISOString(), updated_by: userId })
     .eq("id", "current").eq("version", currentVersion).select("version").maybeSingle();
   if (error) throw error;
-  return !!saved;
+  if (!saved) return false;
+  // Keep what was replaced, before anyone can need it back.
+  if (options?.previous) await recordHistory({ version: currentVersion, newVersion: currentVersion + 1, snapshot: options.previous, actor: userId, action: options.action ?? "schedule-save" });
+  return true;
 }
 
 function validateSchedule(payload: any): string | null {
@@ -553,7 +615,7 @@ async function handler(request: Request): Promise<Response> {
     const maintenance = room.maintenance.filter((record: any) => record.id !== recordId);
     const today = cairoToday();
     const updatedRoom = { ...room, maintenance, state: maintenance.some((m: any) => m.startDate <= today && m.endDate >= today) ? "maintenance" : "available" };
-    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule);
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule, { previous: current.schedule, action: "maintenance-delete" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     await audit(authUser.id, "maintenance-delete", `${roomId}:${recordId}`);
     return reply({ saved: true });
@@ -621,6 +683,52 @@ async function handler(request: Request): Promise<Response> {
     return reply({ ...current.schedule, storage: "supabase", version: current.version });
   }
 
+  if (action === "history-list") {
+    if (profile.campus_role !== "system_admin") return reply({ error: "سجل نسخ الجدول لمسؤول النظام فقط." }, 403);
+    const { data, error } = await admin.from("campus_schedule_history")
+      .select("id,version,new_version,action,created_at,actor,session_count")
+      .order("created_at", { ascending: false }).limit(30);
+    if (error) {
+      if (error.code === "42P01" || error.code === "PGRST205") return reply({ versions: [], available: false, message: "سجل النسخ غير مفعل بعد: لم تطبق ترحيلة قاعدة البيانات." });
+      return reply({ error: "تعذر قراءة سجل النسخ." }, 503);
+    }
+    const actorIds = [...new Set((data ?? []).map((row: any) => row.actor).filter(Boolean))] as string[];
+    const names = actorIds.length ? await admin.from("campus_profiles").select("id,display_name").in("id", actorIds) : { data: [] as any[] };
+    const byId = new Map(((names.data ?? []) as any[]).map((row: any) => [row.id, row.display_name]));
+    const versions = (data ?? []).map((row: any) => ({ id: row.id, version: row.version, newVersion: row.new_version, action: row.action, createdAt: row.created_at, actor: row.actor ? byId.get(row.actor) ?? "مسؤول" : "النظام", sessionCount: row.session_count }));
+    const current = await readSchedule();
+    return reply({ versions, available: true, currentVersion: current?.version ?? null });
+  }
+
+  if (action === "history-restore") {
+    if (profile.campus_role !== "system_admin") return reply({ error: "الرجوع إلى نسخة سابقة لمسؤول النظام فقط." }, 403);
+    const historyId = typeof body.historyId === "string" ? body.historyId : "";
+    const expectedVersion = Number(body.expectedVersion);
+    if (!historyId || !Number.isInteger(expectedVersion)) return reply({ error: "طلب الرجوع غير مكتمل." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    // The page sends the version it was looking at: if the schedule moved on,
+    // the restore is refused instead of overwriting someone else's change.
+    if (current.version !== expectedVersion) return reply({ error: "تغير الجدول منذ فتح الصفحة. حدثها ثم أعد المحاولة." }, 409);
+    const { data: row, error } = await admin.from("campus_schedule_history").select("snapshot,version").eq("id", historyId).maybeSingle();
+    if (error || !row) return reply({ error: "النسخة المطلوبة غير موجودة." }, 404);
+    const snapshot = row.snapshot as any;
+    const invalid = validateSchedule(snapshot);
+    if (invalid) return reply({ error: `النسخة المحفوظة غير صالحة: ${invalid}` }, 400);
+    const saved = await saveSchedule(authUser.id, current.version, snapshot as Schedule, { previous: current.schedule, action: "schedule-restore" });
+    if (!saved) return reply({ error: "تغير الجدول أثناء الرجوع. حدث الصفحة ثم أعد المحاولة." }, 409);
+    const logged = await audit(authUser.id, "schedule-restore", `الرجوع إلى النسخة ${row.version} (${historyId})`);
+    return reply({ saved: true, version: current.version + 1, ...(logged ? {} : { warning: "تم الرجوع، لكن سجل التغييرات لم يكتب. أبلغ مسؤول النظام." }) });
+  }
+
+  if (action === "history-export") {
+    if (profile.campus_role !== "system_admin") return reply({ error: "تصدير نسخة احتياطية لمسؤول النظام فقط." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const logged = await audit(authUser.id, "schedule-export", `النسخة ${current.version}`);
+    return reply({ version: current.version, exportedAt: new Date().toISOString(), schedule: current.schedule, ...(logged ? {} : { warning: "تم التصدير، لكن سجل التغييرات لم يكتب." }) });
+  }
+
   if (action === "schedule-save") {
     if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "ليس لديك صلاحية تعديل الجداول." }, 403);
     const current = await readSchedule();
@@ -660,8 +768,9 @@ async function handler(request: Request): Promise<Response> {
       if (invalidPublish) return reply({ error: "يجب اعتماد الجدول من رئيس القسم قبل نشره." }, 409);
       next = { ...body, weekAnchor: (current.schedule as any).weekAnchor, published: false } as Schedule;
     }
-    const saved = await saveSchedule(authUser.id, current.version, next);
+    const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: "schedule-save" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
+    let auditLogged = true;
     try {
       const before = new Map(current.schedule.sessions.map((item: any) => [item.id, item]));
       const after = new Map((next.sessions as any[]).map((item: any) => [item.id, item]));
@@ -670,13 +779,21 @@ async function handler(request: Request): Promise<Response> {
       const added = (next.sessions as any[]).filter((item: any) => !before.has(item.id));
       const removed = current.schedule.sessions.filter((item: any) => !after.has(item.id));
       const edited = (next.sessions as any[]).filter((item: any) => before.has(item.id) && keyOf(before.get(item.id)) !== keyOf(item));
-      for (const item of added.slice(0, 20)) await audit(authUser.id, "session-add", label(item));
-      for (const item of removed.slice(0, 20)) await audit(authUser.id, "session-delete", label(item));
-      for (const item of edited.slice(0, 20)) await audit(authUser.id, "session-edit", label(item));
-      const extra = added.length + removed.length + edited.length - Math.min(added.length, 20) - Math.min(removed.length, 20) - Math.min(edited.length, 20);
-      if (extra > 0) await audit(authUser.id, "session-bulk", `${extra} تعديلات إضافية`);
-    } catch { /* logging must never block a save */ }
-    return reply({ saved: true, storage: "supabase" });
+      // Every change is recorded, in batches, plus one operation row that says
+      // what the save as a whole did. The old code stopped at 20 rows per kind
+      // and wrote "extra changes" instead, which made a 200-row import unreadable.
+      const rows = [
+        ...added.map((item: any) => ({ action: "session-add", target: label(item) })),
+        ...removed.map((item: any) => ({ action: "session-delete", target: label(item) })),
+        ...edited.map((item: any) => ({ action: "session-edit", target: label(item) })),
+        { action: "schedule-save", target: `النسخة ${current.version}: +${added.length} / -${removed.length} / ~${edited.length} من ${next.sessions.length} موعدًا` },
+      ];
+      auditLogged = await auditMany(authUser.id, rows);
+    } catch (cause) {
+      console.error("campus-api: change log failed", cause instanceof Error ? cause.message : String(cause));
+      auditLogged = false;
+    }
+    return reply({ saved: true, storage: "supabase", ...(auditLogged ? {} : { warning: "تم حفظ الجدول، لكن سجل التغييرات لم يُكتب بالكامل. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "settings-save") {
@@ -686,7 +803,7 @@ async function handler(request: Request): Promise<Response> {
     if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== anchor || anchor < "2020-01-01" || anchor > "2100-01-01") return reply({ error: "تاريخ بداية الأسبوع الأول غير صالح." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
-    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, weekAnchor: anchor } as any);
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, weekAnchor: anchor } as any, { previous: current.schedule, action: "settings-save" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     await audit(authUser.id, "settings-save", anchor);
     return reply({ saved: true, weekAnchor: anchor });
@@ -710,10 +827,10 @@ async function handler(request: Request): Promise<Response> {
     }
     const sessions = current.schedule.sessions.map((item) => !sessionIds.includes(item.id) ? item : transition === "submit" ? { ...item, status: "submitted", submittedBy: profile.display_name } : transition === "approve" ? { ...item, status: "approved", approvedBy: profile.display_name } : transition === "return" ? { ...item, status: "draft", note } : { ...item, status: "published" });
     const next = { ...current.schedule, sessions, published: transition === "publish" ? sessions.every((item) => item.status === "published") : current.schedule.published } as Schedule;
-    const saved = await saveSchedule(authUser.id, current.version, next);
+    const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: `schedule-${transition}` });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
-    try { await audit(authUser.id, `schedule-${transition}`, `${selected.length} مواعيد: ${selected.slice(0, 3).map((item) => item.title).join("، ")}${selected.length > 3 ? "…" : ""}`); } catch { /* ignore */ }
-    return reply({ saved: true, action: transition });
+    const transitionLogged = await audit(authUser.id, `schedule-${transition}`, `${selected.length} مواعيد: ${selected.slice(0, 3).map((item) => item.title).join("، ")}${selected.length > 3 ? "…" : ""}`);
+    return reply({ saved: true, action: transition, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "maintenance-create") {
@@ -735,7 +852,7 @@ async function handler(request: Request): Promise<Response> {
     // itself the first time a maintenance window was added.
     const updatedRoom = { ...room, state: startDate <= today && endDate >= today ? "maintenance" as const : "available" as const, maintenance: [...(room.maintenance ?? []), record] };
     const updated = { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule;
-    const saved = await saveSchedule(authUser.id, current.version, updated);
+    const saved = await saveSchedule(authUser.id, current.version, updated, { previous: current.schedule, action: "maintenance-create" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     const affected = current.schedule.sessions.filter((session) => session.roomId === roomId && maintenanceMatch(record, session.day)).map((session) => ({ title: session.title, course: session.course, day: session.day, start: session.start, end: session.end, departmentId: session.departmentId }));
     return reply({ saved: true, maintenance: record, affected, warning: affected.length ? "يوجد مواعيد مسجلة على القاعة ضمن فترة الصيانة." : null }, 201);
@@ -752,7 +869,7 @@ async function handler(request: Request): Promise<Response> {
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
     if (current.schedule.rooms.some((room) => room.id.toUpperCase() === id)) return reply({ error: "رقم القاعة مستخدم بالفعل." }, 409);
     const room = { id, name, building, capacity, state: "available" as const };
-    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: [...current.schedule.rooms, room] });
+    const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: [...current.schedule.rooms, room] }, { previous: current.schedule, action: "room-create" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     return reply({ room }, 201);
   }
