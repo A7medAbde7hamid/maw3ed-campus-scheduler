@@ -327,6 +327,7 @@ export default function Home() {
       { id: "reports", label: "التقارير", icon: Activity, href: "/admin/reports" },
       ...(currentUser?.campusRole === "system_admin" ? [{ id: "archive", label: "أرشيف الفصول", icon: History, href: "/admin/archive" }] : []),
       ...(currentUser?.campusRole === "system_admin" ? [{ id: "buildings", label: "المباني", icon: Building2, href: "/admin/buildings" }] : []),
+      ...(currentUser?.campusRole === "system_admin" ? [{ id: "delegations", label: "تفويض الاعتماد", icon: Users, href: "/admin/delegations" }] : []),
       ...(currentUser?.campusRole === "system_admin" || currentUser?.campusRole === "schedule_coordinator" ? [{ id: "calendar", label: "التقويم الأكاديمي", icon: CalendarDays, href: "/admin/calendar" }] : []),
       ...(["system_admin", "schedule_coordinator", "department_head", "department_officer"].includes(currentUser?.campusRole ?? "") ? [{ id: "security", label: "أمان الحساب", icon: ShieldCheck, href: "/admin/security" }] : []),
     ] : []),
