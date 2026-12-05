@@ -9,6 +9,7 @@ import { applyPublishedProtection } from "./publish-guard.ts";
 import { NOTIFY_AUDIENCE, notificationFor, recipientsOf } from "./notify-rules.ts";
 import { extractCatalog } from "./catalog-import.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
+import { delegatedDepartments } from "./delegation.ts";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
 import type { Schedule } from "./baseline.ts";
@@ -813,6 +814,13 @@ export async function handler(request: Request): Promise<Response> {
     if (selected.length !== sessionIds.length) return reply({ error: "بعض المواعيد غير موجودة في الجدول." }, 409);
     const groupYear = new Map(current.schedule.groups.map((group) => [group.id, group.year]));
     const years = profile.campus_role === "schedule_creator" ? (profile.schedule_years ?? []) : null;
+    // A head can hand the approve step to a colleague for a bounded period. Only
+    // the rows that cover today count, and only for the department they name.
+    let delegated = new Set<string>();
+    if (transition === "approve" && profile.campus_role !== "system_admin") {
+      const { data: rows } = await admin.from("campus_delegations").select("department_id,starts_on,ends_on,active").eq("delegate_id", authUser.id).eq("active", true);
+      delegated = delegatedDepartments((rows ?? []) as any[], cairoToday());
+    }
     // One message per refusal, so the screen can say why a button did nothing.
     const reasons: Record<string, string> = {
       "status-does-not-allow": "حالة بعض المواعيد لا تسمح بهذه الخطوة.",
@@ -828,6 +836,7 @@ export async function handler(request: Request): Promise<Response> {
         role: profile.campus_role,
         sameDepartment: session.departmentId === profile.department_id,
         coversYear: years === null ? true : years.includes(groupYear.get(session.groupId ?? "") ?? -1),
+        delegatedApprove: delegated.has(session.departmentId),
       }, transition as Transition, (session.status ?? "draft") as Stage);
       if (!decision.allowed) return reply({ error: reasons[decision.reason] ?? "هذه الخطوة غير متاحة لصلاحيتك." }, decision.reason === "status-does-not-allow" ? 409 : 403);
     }
@@ -1163,6 +1172,69 @@ export async function handler(request: Request): Promise<Response> {
     if (deleteError) return reply({ error: "تعذر حذف اليوم." }, 500);
     await audit(authUser.id, "calendar-delete", `${row.day} · ${row.label}`);
     return reply({ deleted: true });
+  }
+
+  if (action === "delegation-list") {
+    const isAdmin = hasRole(profile, "system_admin");
+    if (!isAdmin && profile.campus_role !== "department_head") return reply({ error: "التفويض لرئيس القسم أو مسؤول النظام." }, 403);
+    let query = admin.from("campus_delegations").select("id,department_id,delegator_id,delegate_id,starts_on,ends_on,active,note,created_at").order("starts_on", { ascending: false });
+    if (!isAdmin) query = query.eq("delegator_id", authUser.id);
+    const { data: rows, error: listError } = await query;
+    if (listError) return reply({ error: "تعذر تحميل التفويضات." }, 500);
+    const ids = [...new Set((rows ?? []).flatMap((row: any) => [row.delegator_id, row.delegate_id]))];
+    const { data: people } = ids.length ? await admin.from("campus_profiles").select("id,display_name,email,campus_role,department_id").in("id", ids) : { data: [] as any[] };
+    const byId = new Map((people ?? []).map((person: any) => [person.id, person]));
+    const current = await readSchedule();
+    return reply({
+      today: cairoToday(),
+      delegations: (rows ?? []).map((row: any) => ({
+        id: row.id, departmentId: row.department_id, startsOn: row.starts_on, endsOn: row.ends_on, active: row.active, note: row.note,
+        delegator: byId.get(row.delegator_id)?.display_name ?? "حساب محذوف",
+        delegate: byId.get(row.delegate_id)?.display_name ?? "حساب محذوف",
+        delegateEmail: byId.get(row.delegate_id)?.email ?? "",
+      })),
+      colleagues: (current?.schedule.departments ?? []).length && isAdmin
+        ? (people ?? []).map((person: any) => ({ id: person.id, name: person.display_name, email: person.email, departmentId: person.department_id, role: person.campus_role }))
+        : [],
+    });
+  }
+
+  if (action === "delegation-save") {
+    const isAdmin = hasRole(profile, "system_admin");
+    if (!isAdmin && profile.campus_role !== "department_head") return reply({ error: "التفويض لرئيس القسم أو مسؤول النظام." }, 403);
+    const email = typeof body.delegateEmail === "string" ? body.delegateEmail.trim().toLowerCase() : "";
+    const startsOn = typeof body.startsOn === "string" ? body.startsOn.trim() : "";
+    const endsOn = typeof body.endsOn === "string" ? body.endsOn.trim() : "";
+    const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 200) : null;
+    const departmentId = isAdmin && typeof body.departmentId === "string" && body.departmentId ? body.departmentId : (profile.department_id ?? "");
+    if (!departmentId) return reply({ error: "حدّد القسم." }, 400);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startsOn) || !/^\d{4}-\d{2}-\d{2}$/.test(endsOn) || endsOn < startsOn) return reply({ error: "اختر تاريخ بداية ونهاية صحيحين." }, 400);
+    if (endsOn < cairoToday()) return reply({ error: "تاريخ النهاية مضى بالفعل." }, 400);
+    const days = Math.round((Date.parse(`${endsOn}T00:00:00Z`) - Date.parse(`${startsOn}T00:00:00Z`)) / 86400000) + 1;
+    if (days > 120) return reply({ error: "أقصى مدة للتفويض ١٢٠ يومًا." }, 400);
+    const { data: person } = await admin.from("campus_profiles").select("id,display_name,email,campus_role,department_id,active").eq("email", email).maybeSingle();
+    if (!person) return reply({ error: "لا يوجد حساب بهذا البريد." }, 404);
+    if (!person.active) return reply({ error: "هذا الحساب غير مفعّل." }, 400);
+    if (person.campus_role === "student") return reply({ error: "لا يمكن تفويض الاعتماد لطالب." }, 400);
+    if (person.department_id !== departmentId) return reply({ error: "المفوَّض لازم يكون في نفس القسم." }, 400);
+    if (person.id === authUser.id) return reply({ error: "لا يمكن تفويض نفسك." }, 400);
+    const { data: row, error: saveError } = await admin.from("campus_delegations").insert({
+      department_id: departmentId, delegator_id: authUser.id, delegate_id: person.id, starts_on: startsOn, ends_on: endsOn, note, created_by: authUser.id, active: true,
+    }).select("id,department_id,starts_on,ends_on,active").maybeSingle();
+    if (saveError) return reply({ error: "تعذر حفظ التفويض." }, 500);
+    await audit(authUser.id, "delegation-create", `${person.display_name} · ${startsOn} → ${endsOn}`);
+    return reply({ delegation: { id: row?.id, departmentId: row?.department_id, startsOn: row?.starts_on, endsOn: row?.ends_on, delegate: person.display_name } }, 201);
+  }
+
+  if (action === "delegation-cancel") {
+    const id = typeof body.id === "string" ? body.id : "";
+    const { data: row } = await admin.from("campus_delegations").select("id,delegator_id,delegate_id,department_id").eq("id", id).maybeSingle();
+    if (!row) return reply({ error: "التفويض غير موجود." }, 404);
+    if (!hasRole(profile, "system_admin") && row.delegator_id !== authUser.id) return reply({ error: "إلغاء التفويض لصاحبه أو لمسؤول النظام." }, 403);
+    const { error: cancelError } = await admin.from("campus_delegations").update({ active: false }).eq("id", id);
+    if (cancelError) return reply({ error: "تعذر إلغاء التفويض." }, 500);
+    await audit(authUser.id, "delegation-cancel", id);
+    return reply({ cancelled: true });
   }
 
   return reply({ error: "الإجراء غير معروف." }, 404);

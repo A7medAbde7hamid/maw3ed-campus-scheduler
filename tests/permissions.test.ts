@@ -3,7 +3,13 @@ import * as web from "@/lib/permissions";
 import * as edge from "../supabase/functions/campus-api/permissions";
 
 const roles = web.ROLES;
-const scopes = [{ sameDepartment: true, coversYear: true }, { sameDepartment: true, coversYear: false }, { sameDepartment: false, coversYear: true }, { sameDepartment: false, coversYear: false }];
+const scopes = [
+  { sameDepartment: true, coversYear: true }, { sameDepartment: true, coversYear: false },
+  { sameDepartment: false, coversYear: true }, { sameDepartment: false, coversYear: false },
+  // A delegated approver, and one whose delegation does not cover this department.
+  { sameDepartment: false, coversYear: false, delegatedApprove: true },
+  { sameDepartment: true, coversYear: true, delegatedApprove: true },
+];
 
 describe("the two copies of the chain rules agree", () => {
   it("decides every role, transition, stage and scope the same way", () => {
@@ -37,6 +43,12 @@ describe("the chain itself", () => {
     expect(web.transitionAllowed(scope("schedule_coordinator"), "coordinator_review", "department_reviewed").allowed).toBe(true);
     expect(web.transitionAllowed(scope("department_head"), "approve", "coordinator_reviewed").allowed).toBe(true);
     expect(web.transitionAllowed(scope("schedule_coordinator"), "publish", "approved").allowed).toBe(true);
+  });
+  it("lets a delegate approve, and only with the delegation", () => {
+    expect(web.transitionAllowed(scope("department_officer", { delegatedApprove: true }), "approve", "coordinator_reviewed").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("department_officer"), "approve", "coordinator_reviewed").allowed).toBe(false);
+    expect(web.transitionAllowed(scope("schedule_creator", { delegatedApprove: true }), "approve", "coordinator_reviewed").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("schedule_coordinator", { delegatedApprove: true }), "approve", "draft").allowed).toBe(false);
   });
   it("refuses every step that skips a stage", () => {
     expect(web.transitionAllowed(scope("department_head"), "approve", "submitted").allowed).toBe(false);

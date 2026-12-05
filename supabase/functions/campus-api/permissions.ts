@@ -29,7 +29,12 @@ export const ROLES: ScheduleRole[] = ["system_admin", "department_head", "schedu
 
 // What the caller is asking about: their role, whether the session belongs to
 // their department, and (for a creator) whether its year is one they cover.
-export type Scope = { role: ScheduleRole; sameDepartment: boolean; coversYear: boolean };
+export type Scope = {
+  role: ScheduleRole; sameDepartment: boolean; coversYear: boolean;
+  // Set by the server only when an active delegation puts this session's
+  // department in the caller's hands for today. Never trusted from the client.
+  delegatedApprove?: boolean;
+};
 
 export type Decision = { allowed: boolean; reason: string };
 
@@ -74,7 +79,10 @@ export function transitionAllowed(scope: Scope, transition: Transition, status: 
       return no("role-cannot-review-college");
     case "approve":
       if (admin) return yes;
-      return scope.role === "department_head" && scope.sameDepartment ? yes : no("role-cannot-approve");
+      if (scope.role === "department_head" && scope.sameDepartment) return yes;
+      // A head may hand the approve step to a colleague for a bounded period.
+      if (scope.delegatedApprove) return yes;
+      return no("role-cannot-approve");
     case "publish":
       if (admin || scope.role === "schedule_coordinator") return yes;
       return no("role-cannot-publish");
