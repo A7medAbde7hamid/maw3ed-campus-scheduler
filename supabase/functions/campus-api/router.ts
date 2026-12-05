@@ -5,8 +5,20 @@ import { decryptId, encryptId, hashId, validNationalId } from "./crypto.ts";
 import { audit, auditMany, cairoToday, rateLimited, recentCount, tooMany } from "./limits.ts";
 import { resolveWindow } from "./rules.ts";
 import { ONLINE_ROOM_ID, findIssues, findWarnings, maintenanceMatch, readSchedule, roomClosedFor, rosterName, saveSchedule, validateSchedule } from "./schedule-model.ts";
+import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
+import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
 import type { Schedule } from "./baseline.ts";
+
+// A creator's years: one to four of 1..4, no duplicates. Refused here before the
+// database constraint sees it, so the message is a sentence rather than a code.
+function normalizeYears(value: unknown): number[] | null {
+  if (!Array.isArray(value) || !value.length || value.length > 4) return null;
+  const years = [...new Set(value.map((item) => Number(item)))];
+  if (years.length !== value.length) return null;
+  if (years.some((item) => !Number.isInteger(item) || item < 1 || item > 4)) return null;
+  return years.sort((a, b) => a - b);
+}
 
 export async function handler(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
@@ -157,14 +169,22 @@ export async function handler(request: Request): Promise<Response> {
   if (action === "profile") return reply({ user: asCampusUser(authUser, profile) });
 
   if (action === "accounts-list") {
-    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
-    const [{ data: profiles, error: profilesError }, { data: userList, error: usersError }] = await Promise.all([
-      admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active,created_at").order("created_at", { ascending: false }),
-      admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
-    ]);
+    const officer = hasRole(profile, "department_officer");
+    if (!hasRole(profile, "system_admin") && !officer) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const columns = "id,email,display_name,campus_role,department_id,group_id,active,created_at";
+    // schedule_years arrives with the roles migration. Until it is applied the
+    // column does not exist, so fall back to the plain list instead of failing.
+    const withYears = await admin.from("campus_profiles").select(`${columns},schedule_years`).order("created_at", { ascending: false });
+    const plain = withYears.error ? await admin.from("campus_profiles").select(columns).order("created_at", { ascending: false }) : null;
+    const profiles = (plain ? plain.data : withYears.data) as any[] | null;
+    const profilesError = plain ? plain.error : withYears.error;
+    const { data: userList, error: usersError } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
     if (profilesError || usersError) return reply({ error: "تعذر تحميل الحسابات." }, 500);
     const users = new Map(userList.users.map((item) => [item.id, item]));
-    return reply((profiles ?? []).map((item) => ({ id: item.id, name: item.display_name, email: item.email, campusRole: item.campus_role, departmentId: item.department_id, groupId: item.group_id, active: item.active, createdAt: item.created_at, emailConfirmed: !!users.get(item.id)?.email_confirmed_at })));
+    // A department officer sees only the creators of his own department: that is
+    // the one thing he is allowed to change here.
+    const rows = (profiles ?? []).filter((item) => !officer || (item.campus_role === "schedule_creator" && item.department_id === profile.department_id));
+    return reply(rows.map((item) => ({ id: item.id, name: item.display_name, email: item.email, campusRole: item.campus_role, departmentId: item.department_id, groupId: item.group_id, active: item.active, createdAt: item.created_at, scheduleYears: (item as { schedule_years?: number[] | null }).schedule_years ?? null, emailConfirmed: !!users.get(item.id)?.email_confirmed_at })));
   }
 
   if (action === "audit-list") {
@@ -412,11 +432,15 @@ export async function handler(request: Request): Promise<Response> {
   if (action === "account-create") {
     if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
     const { name, email, password, campusRole, departmentId, groupId } = body;
-    const allowed: Role[] = ["system_admin", "department_head", "schedule_coordinator", "student"];
+    const allowed: Role[] = ["system_admin", "department_head", "schedule_coordinator", "department_officer", "schedule_creator", "student"];
     if (typeof name !== "string" || !name.trim() || typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || name.length > 120 || typeof password !== "string" || password.length < 12 || !allowed.includes(campusRole)) return reply({ error: "أدخل الاسم والبريد وكلمة مرور من ١٢ حرفًا واختر دورًا صحيحًا." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
-    if (["department_head", "schedule_coordinator"].includes(campusRole) && !current.schedule.departments.some((department) => department.id === departmentId)) return reply({ error: "اختر قسمًا صحيحًا لهذا الدور." }, 400);
+    if (["department_head", "schedule_coordinator", "department_officer", "schedule_creator"].includes(campusRole) && !current.schedule.departments.some((department) => department.id === departmentId)) return reply({ error: "اختر قسمًا صحيحًا لهذا الدور." }, 400);
+    // A creator carries the years he builds; the department officer covers the whole
+    // department and carries none.
+    const scheduleYears = campusRole === "schedule_creator" ? normalizeYears(body.scheduleYears) : null;
+    if (campusRole === "schedule_creator" && !scheduleYears) return reply({ error: "اختر سنة واحدة على الأقل من الأولى إلى الرابعة لمنشئ الجدول." }, 400);
     if (campusRole === "student") {
       const group = current.schedule.groups.find((item) => item.id === groupId);
       if (!group || group.departmentId !== departmentId) return reply({ error: "اختر قسمًا ومجموعة دراسية متطابقين." }, 400);
@@ -428,9 +452,12 @@ export async function handler(request: Request): Promise<Response> {
     const normalizedEmail = email.trim().toLowerCase();
     const { data: created, error: createError } = await admin.auth.admin.createUser({ email: normalizedEmail, password, email_confirm: true, user_metadata: { full_name: name.trim() } });
     if (createError || !created.user) return reply({ error: /already|registered|exists/i.test(createError?.message ?? "") ? "هذا البريد مسجل بالفعل." : "تعذر إنشاء الحساب. تأكد من البيانات." }, 400);
-    const { error: profileError } = await admin.from("campus_profiles").insert({ id: created.user.id, email: normalizedEmail, display_name: name.trim(), campus_role: campusRole, department_id: departmentId ?? null, group_id: groupId ?? null, active: true });
+    const { error: profileError } = await admin.from("campus_profiles").insert({ id: created.user.id, email: normalizedEmail, display_name: name.trim(), campus_role: campusRole, department_id: departmentId ?? null, group_id: groupId ?? null, active: true, ...(scheduleYears ? { schedule_years: scheduleYears } : {}) });
     if (profileError) {
       await admin.auth.admin.deleteUser(created.user.id);
+      // 23514 is the role check constraint: the two schedule-chain roles exist in
+      // the code but not in the database until the prepared migration is applied.
+      if (profileError.code === "23514") return reply({ error: "هذا الدور غير مفعّل بعد على قاعدة البيانات." }, 409);
       return reply({ error: profileError.code === "23505" ? "هذا الدور مسجل بالفعل لهذا القسم." : "تعذر حفظ صلاحية الحساب." }, 409);
     }
     await audit(authUser.id, "account-create", `${normalizedEmail}:${campusRole}`);
@@ -438,9 +465,24 @@ export async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "account-update") {
-    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
     const id = typeof body.id === "string" ? body.id : "";
+    // The only thing a department officer may change is the years of a creator in
+    // his own department; everything else on this action stays admin-only.
+    const yearsOnly = body.scheduleYears !== undefined && body.password === undefined && body.confirmEmail === undefined && body.resendConfirmation === undefined && body.active === undefined;
+    if (!hasRole(profile, "system_admin") && !(yearsOnly && hasRole(profile, "department_officer"))) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
     if (!id) return reply({ error: "طلب غير مكتمل." }, 400);
+    if (body.scheduleYears !== undefined) {
+      const years = normalizeYears(body.scheduleYears);
+      if (!years) return reply({ error: "اختر سنة واحدة على الأقل من الأولى إلى الرابعة." }, 400);
+      const { data: target } = await admin.from("campus_profiles").select("id,campus_role,department_id").eq("id", id).maybeSingle();
+      const row = target as { id: string; campus_role: string; department_id: string | null } | null;
+      if (!row) return reply({ error: "الحساب غير موجود." }, 404);
+      if (row.campus_role !== "schedule_creator") return reply({ error: "السنوات تُسند لمنشئ الجدول فقط." }, 409);
+      if (profile.campus_role === "department_officer" && row.department_id !== profile.department_id) return reply({ error: "هذا المنشئ خارج قسمك." }, 403);
+      const { error } = await admin.from("campus_profiles").update({ schedule_years: years }).eq("id", id);
+      if (error) return reply({ error: "تعذر تحديث سنوات المنشئ." }, 400);
+      await audit(authUser.id, "account-years", `${id}:${years.join(",")}`);
+    }
     if (typeof body.password === "string") {
       if (body.password.length < 12 || body.password.length > 128) return reply({ error: "كلمة المرور ١٢ حرفًا على الأقل." }, 400);
       const { error } = await admin.auth.admin.updateUserById(id, { password: body.password });
@@ -543,30 +585,35 @@ export async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "schedule-save") {
-    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "ليس لديك صلاحية تعديل الجداول." }, 403);
+    if (!canEditSchedule({ role: profile.campus_role, sameDepartment: true, coversYear: true }).allowed) return reply({ error: "ليس لديك صلاحية تعديل الجداول." }, 403);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
     const invalid = validateSchedule(body);
     if (invalid) return reply({ error: invalid }, 400);
     let next: Schedule;
-    if (profile.campus_role === "schedule_coordinator") {
+    if (profile.campus_role !== "system_admin") {
       const dept = profile.department_id;
       if (!dept) return reply({ error: "حسابك غير مرتبط بقسم." }, 403);
-      // Coordinators may only change sessions of their own department; rooms, groups and maintenance come from the server.
-      const theirs = current.schedule.sessions.filter((item) => item.departmentId !== dept);
-      const attemptedOthers = body.sessions.filter((item: any) => item.departmentId !== dept);
-      if (JSON.stringify(theirs) !== JSON.stringify(attemptedOthers)) return reply({ error: "يمكنك تعديل جدول قسمك فقط." }, 403);
+      // Everyone below the system admin edits inside his own department only, and a
+      // creator only inside the years the department officer gave him. Rooms, groups
+      // and maintenance always come from the server.
+      const years = profile.campus_role === "schedule_creator" ? (profile.schedule_years ?? []) : null;
+      const groupYear = new Map(current.schedule.groups.map((group) => [group.id, group.year]));
+      const inScope = (item: any) => item.departmentId === dept && (years === null || years.includes(groupYear.get(item.groupId ?? "") ?? -1));
+      const theirs = current.schedule.sessions.filter((item) => !inScope(item));
+      const attemptedOthers = body.sessions.filter((item: any) => !inScope(item));
+      if (JSON.stringify(theirs) !== JSON.stringify(attemptedOthers)) return reply({ error: years === null ? "يمكنك تعديل جدول قسمك فقط." : "يمكنك تعديل المواعيد داخل سنواتك المسندة فقط." }, 403);
       // Untouched sessions keep their status. Only new or edited ones go back to draft.
       const oldById = new Map(current.schedule.sessions.map((item: any) => [item.id, item]));
       const strip = (item: any) => JSON.stringify({ ...item, status: undefined, submittedBy: undefined, approvedBy: undefined, note: undefined });
       let changed = false;
-      const mine = body.sessions.filter((item: any) => item.departmentId === dept).map((item: any) => {
+      const mine = body.sessions.filter((item: any) => inScope(item)).map((item: any) => {
         const old: any = oldById.get(item.id);
-        if (old && old.departmentId === dept && strip(old) === strip(item)) return old;
+        if (old && inScope(old) && strip(old) === strip(item)) return old;
         changed = true;
         return { ...item, status: "draft", submittedBy: undefined, approvedBy: undefined };
       });
-      if (current.schedule.sessions.filter((item: any) => item.departmentId === dept).length !== mine.length) changed = true;
+      if (current.schedule.sessions.filter((item: any) => inScope(item)).length !== mine.length) changed = true;
       const combined = [...theirs, ...mine];
       const serverView = { ...current.schedule, sessions: combined };
       const invalidMine = validateSchedule(serverView);
@@ -674,26 +721,51 @@ export async function handler(request: Request): Promise<Response> {
 
   if (action === "schedule-transition") {
     const { transition, sessionIds, note } = body;
-    const allowed = transition === "submit" ? hasRole(profile, "schedule_coordinator", "system_admin") : hasRole(profile, "department_head", "system_admin");
-    if (!allowed) return reply({ error: "هذه الخطوة غير متاحة لصلاحيتك." }, 403);
-    if (!Array.isArray(sessionIds) || !sessionIds.length || !["submit", "approve", "publish", "return"].includes(transition)) return reply({ error: "طلب اعتماد غير مكتمل." }, 400);
-    if (transition === "publish" && profile.campus_role !== "system_admin") return reply({ error: "النشر النهائي لمسؤول النظام." }, 403);
-    if (transition === "submit" && profile.campus_role !== "schedule_coordinator" && profile.campus_role !== "system_admin") return reply({ error: "إرسال الجدول للمراجعة لمسؤول الجدول." }, 403);
+    if (!TRANSITIONS.includes(transition)) return reply({ error: "طلب اعتماد غير مكتمل." }, 400);
+    if (!Array.isArray(sessionIds) || !sessionIds.length) return reply({ error: "طلب اعتماد غير مكتمل." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
-    const required = transition === "submit" ? "draft" : transition === "approve" ? "submitted" : transition === "publish" ? "approved" : "submitted";
     const selected = current.schedule.sessions.filter((item) => sessionIds.includes(item.id));
-    if (selected.length !== sessionIds.length || selected.some((item) => item.status !== required || (profile.campus_role !== "system_admin" && item.departmentId !== profile.department_id))) return reply({ error: "بعض المواعيد خارج قسمك أو حالتها لا تسمح بهذه الخطوة." }, 409);
+    if (selected.length !== sessionIds.length) return reply({ error: "بعض المواعيد غير موجودة في الجدول." }, 409);
+    const groupYear = new Map(current.schedule.groups.map((group) => [group.id, group.year]));
+    const years = profile.campus_role === "schedule_creator" ? (profile.schedule_years ?? []) : null;
+    // One message per refusal, so the screen can say why a button did nothing.
+    const reasons: Record<string, string> = {
+      "status-does-not-allow": "حالة بعض المواعيد لا تسمح بهذه الخطوة.",
+      "role-cannot-submit": "الإرسال للمراجعة من منشئ الجدول المسؤول عن السنوات، أو من مسؤول النظام.",
+      "role-cannot-review-department": "مراجعة القسم من مسؤول جداول القسم نفسه.",
+      "role-cannot-review-college": "المراجعة العامة من مسؤول الجداول العام، أو رئيس القسم، أو مسؤول النظام.",
+      "role-cannot-approve": "الاعتماد من رئيس القسم.",
+      "role-cannot-publish": "النشر من مسؤول الجداول العام أو مسؤول النظام.",
+      "role-cannot-return": "الإعادة متاحة لمن راجع الجدول في مرحلته.",
+    };
+    for (const session of selected) {
+      const decision = transitionAllowed({
+        role: profile.campus_role,
+        sameDepartment: session.departmentId === profile.department_id,
+        coversYear: years === null ? true : years.includes(groupYear.get(session.groupId ?? "") ?? -1),
+      }, transition as Transition, (session.status ?? "draft") as Stage);
+      if (!decision.allowed) return reply({ error: reasons[decision.reason] ?? "هذه الخطوة غير متاحة لصلاحيتك." }, decision.reason === "status-does-not-allow" ? 409 : 403);
+    }
     if (transition === "approve" || transition === "publish") {
       const issue = selected.flatMap((session) => findIssues(session, current.schedule.sessions.filter((item) => item.id !== session.id), current.schedule.rooms).map((message) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: transition === "approve" ? "يوجد تعارض أو صيانة مؤثرة؛ لا يمكن اعتماد الجدول." : "يوجد تعارض قبل النشر.", conflicts: [issue] }, 409);
     }
-    const sessions = current.schedule.sessions.map((item) => !sessionIds.includes(item.id) ? item : transition === "submit" ? { ...item, status: "submitted", submittedBy: profile.display_name } : transition === "approve" ? { ...item, status: "approved", approvedBy: profile.display_name } : transition === "return" ? { ...item, status: "draft", note } : { ...item, status: "published" });
+    const nextStatus = stageAfter(transition as Transition);
+    const sessions = current.schedule.sessions.map((item) => {
+      if (!sessionIds.includes(item.id)) return item;
+      if (transition === "submit") return { ...item, status: nextStatus, submittedBy: profile.display_name };
+      if (transition === "department_review") return { ...item, status: nextStatus, departmentReviewedBy: profile.display_name };
+      if (transition === "coordinator_review") return { ...item, status: nextStatus, coordinatorReviewedBy: profile.display_name };
+      if (transition === "approve") return { ...item, status: nextStatus, approvedBy: profile.display_name };
+      if (transition === "return") return { ...item, status: nextStatus, note };
+      return { ...item, status: nextStatus };
+    });
     const next = { ...current.schedule, sessions, published: transition === "publish" ? sessions.every((item) => item.status === "published") : current.schedule.published } as Schedule;
     const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: `schedule-${transition}` });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     const transitionLogged = await audit(authUser.id, `schedule-${transition}`, `${selected.length} مواعيد: ${selected.slice(0, 3).map((item) => item.title).join("، ")}${selected.length > 3 ? "…" : ""}`);
-    return reply({ saved: true, action: transition, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
+    return reply({ saved: true, action: transition, status: nextStatus, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "maintenance-create") {

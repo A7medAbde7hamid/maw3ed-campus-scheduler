@@ -50,6 +50,24 @@ describe("the chain itself", () => {
     }
     expect(web.transitionAllowed(scope("system_admin"), "publish", "approved").allowed).toBe(true);
   });
+  it("lets an officer of the department, the head or the admin submit", () => {
+    expect(web.transitionAllowed(scope("schedule_coordinator"), "submit", "draft").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("department_officer"), "submit", "draft").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("department_head"), "submit", "draft").allowed).toBe(false);
+    expect(web.transitionAllowed(scope("schedule_creator", { coversYear: false }), "submit", "draft").allowed).toBe(false);
+  });
+  it("lets the head or the admin pass the department officer's review when nobody acts", () => {
+    expect(web.transitionAllowed(scope("department_head"), "department_review", "submitted").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("department_head", { sameDepartment: false }), "department_review", "submitted").allowed).toBe(false);
+    expect(web.transitionAllowed(scope("schedule_coordinator"), "department_review", "submitted").allowed).toBe(false);
+  });
+  it("lets the head or the admin pass the general officer's review when nobody acts", () => {
+    expect(web.transitionAllowed(scope("department_head"), "coordinator_review", "department_reviewed").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("department_head", { sameDepartment: false }), "coordinator_review", "department_reviewed").allowed).toBe(false);
+    expect(web.transitionAllowed(scope("system_admin"), "coordinator_review", "department_reviewed").allowed).toBe(true);
+    expect(web.transitionAllowed(scope("department_officer"), "coordinator_review", "department_reviewed").allowed).toBe(false);
+    expect(web.transitionAllowed(scope("schedule_creator"), "coordinator_review", "department_reviewed").allowed).toBe(false);
+  });
   it("keeps a reviewer inside his own department", () => {
     expect(web.transitionAllowed(scope("department_officer", { sameDepartment: false }), "department_review", "submitted").allowed).toBe(false);
     expect(web.transitionAllowed(scope("department_head", { sameDepartment: false }), "approve", "coordinator_reviewed").allowed).toBe(false);

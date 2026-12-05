@@ -21,7 +21,9 @@ alter table public.campus_profiles add constraint profile_department_role check 
   or department_id is not null
 );
 
--- A creator must say which years he builds: one to four, from 1..4, no duplicates.
+-- A creator must say which years he builds: one to four, each from 1..4.
+-- A CHECK cannot hold a subquery, so "no duplicates" is enforced by
+-- normalizeYears() in the edge function before the row is written.
 alter table public.campus_profiles drop constraint if exists profile_creator_years;
 alter table public.campus_profiles add constraint profile_creator_years check (
   campus_role <> 'schedule_creator'
@@ -29,7 +31,6 @@ alter table public.campus_profiles add constraint profile_creator_years check (
     schedule_years is not null
     and array_length(schedule_years, 1) between 1 and 4
     and schedule_years <@ array[1,2,3,4]::smallint[]
-    and array_length(schedule_years, 1) = (select count(distinct year) from unnest(schedule_years) as year)
   )
 );
 

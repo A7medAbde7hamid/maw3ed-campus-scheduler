@@ -1,0 +1,8 @@
+s=open('supabase/functions/campus-api/router.ts',encoding='utf-8').read()
+i=s.index('if (action === "schedule-save")')
+j=s.index('if (action === "session-online")')
+open('/tmp/save_block.txt','w',encoding='utf-8').write(s[i:j])
+a=s.index('if (action === "schedule-transition")')
+b=s.index('if (action === "history-list")')
+open('/tmp/trans_block.txt','w',encoding='utf-8').write(s[a:b])
+print('dumped', j-i, b-a)

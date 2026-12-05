@@ -5,10 +5,10 @@ import type { User } from "npm:@supabase/supabase-js@2.118.0";
 import { admin, supabaseUrl, publishableKey } from "./config.ts";
 
 export type Role = "system_admin" | "department_head" | "schedule_coordinator" | "department_officer" | "schedule_creator" | "student";
-export type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean };
+export type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean; schedule_years?: number[] | null };
 
 export async function getProfile(userId: string): Promise<Profile | null> {
-  const { data } = await admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active").eq("id", userId).maybeSingle();
+  const { data } = await admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active,schedule_years").eq("id", userId).maybeSingle();
   return data as Profile | null;
 }
 

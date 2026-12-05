@@ -1,0 +1,5 @@
+s = open('supabase/functions/campus-api/router.ts', encoding='utf-8').read()
+a = s.index('if (action === "schedule-transition")')
+b = s.index('if (action === "maintenance-create")')
+open('/tmp/trans_block.txt', 'w', encoding='utf-8').write(s[a:b])
+print('len', b - a)

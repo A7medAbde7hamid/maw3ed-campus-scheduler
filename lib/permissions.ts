@@ -52,13 +52,25 @@ export function transitionAllowed(scope: Scope, transition: Transition, status: 
   const admin = scope.role === "system_admin";
   switch (transition) {
     case "submit":
+      // Whoever may edit a session may send it for review: the creator for his
+      // years, and the officers for their department. The admin for everything.
       if (admin) return yes;
-      return scope.role === "schedule_creator" && scope.sameDepartment && scope.coversYear ? yes : no("role-cannot-submit");
+      if (scope.role === "schedule_creator") return scope.sameDepartment && scope.coversYear ? yes : no("role-cannot-submit");
+      if (scope.role === "department_officer" || scope.role === "schedule_coordinator") return scope.sameDepartment ? yes : no("role-cannot-submit");
+      return no("role-cannot-submit");
     case "department_review":
+      // The officer's step. Like the general officer's review it can be passed
+      // through rather than stalling the schedule: the head of the same department
+      // or the system admin may move the work past it.
       if (admin) return yes;
-      return scope.role === "department_officer" && scope.sameDepartment ? yes : no("role-cannot-review-department");
+      if ((scope.role === "department_officer" || scope.role === "department_head") && scope.sameDepartment) return yes;
+      return no("role-cannot-review-department");
     case "coordinator_review":
+      // A step that can be passed through, not a gate that stalls the schedule:
+      // if the general officer does not act, the head of the department or the
+      // system admin can move the work past this stage.
       if (admin || scope.role === "schedule_coordinator") return yes;
+      if (scope.role === "department_head" && scope.sameDepartment) return yes;
       return no("role-cannot-review-college");
     case "approve":
       if (admin) return yes;
