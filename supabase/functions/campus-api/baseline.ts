@@ -15,6 +15,7 @@ export type StudyGroup = { id: string; departmentId: string; year: 1 | 2 | 3 | 4
 
 export type Session = {
   id: string; title: string; course: string; departmentId: string; instructor: string; roomId: string;
+  lecturerId?: string; courseId?: string;
   day: number; week?: 1 | 2; start: number; end: number; type: "محاضرة" | "سكشن" | "معمل"; groupId?: string;
   status?: "draft" | "submitted" | "department_reviewed" | "coordinator_reviewed" | "approved" | "published"; submittedBy?: string; departmentReviewedBy?: string; coordinatorReviewedBy?: string; approvedBy?: string; note?: string;
 };

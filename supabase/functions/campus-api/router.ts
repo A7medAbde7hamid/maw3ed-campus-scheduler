@@ -23,6 +23,19 @@ function normalizeYears(value: unknown): number[] | null {
   return years.sort((a, b) => a - b);
 }
 
+// The ids a session may point at. Read on save so a link can never name a
+// lecturer or course that no longer exists.
+async function catalogIds() {
+  const [lecturers, courses] = await Promise.all([
+    admin.from("campus_lecturers").select("id"),
+    admin.from("campus_courses").select("id"),
+  ]);
+  return {
+    lecturers: new Set((lecturers.data ?? []).map((row: any) => String(row.id))),
+    courses: new Set((courses.data ?? []).map((row: any) => String(row.id))),
+  };
+}
+
 export async function handler(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (request.method !== "POST") return reply({ error: "طريقة الطلب غير مدعومة." }, 405);
@@ -640,7 +653,7 @@ export async function handler(request: Request): Promise<Response> {
     if (!canEditSchedule({ role: profile.campus_role, sameDepartment: true, coversYear: true }).allowed) return reply({ error: "ليس لديك صلاحية تعديل الجداول." }, 403);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
-    const invalid = validateSchedule(body);
+    const invalid = validateSchedule(body, await catalogIds());
     if (invalid) return reply({ error: invalid }, 400);
     let next: Schedule;
     // A save must never take a published appointment off the student portal
@@ -1043,7 +1056,7 @@ export async function handler(request: Request): Promise<Response> {
     const id = typeof body.id === "string" ? body.id : "";
     const { data: row, error: rowError } = await admin.from("campus_schedule_archive").select("id,label,payload").eq("id", id).maybeSingle();
     if (rowError || !row) return reply({ error: "نسخة الأرشيف غير موجودة." }, 404);
-    const issue = validateSchedule(row.payload);
+    const issue = validateSchedule(row.payload, await catalogIds());
     if (issue) return reply({ error: `نسخة الأرشيف غير صالحة: ${issue}` }, 409);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
