@@ -553,11 +553,38 @@ async function handler(request: Request): Promise<Response> {
       }
       if (decryptFailures) return reply({ error: `تعذر فك تشفير ${decryptFailures} رقم قومي. التصدير توقف حتى لا يخرج ملف ناقص. راجع مفتاح التشفير.` }, 500);
     }
-    return reply((await Promise.all((students ?? []).map(async (row: any) => {
+    const all = await Promise.all((students ?? []).map(async (row: any) => {
       const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
       const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
       return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, hasNationalId: Boolean(priv.get(row.id)), studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", departmentId: row.department_id, department: department?.name ?? row.department_id, groupId: row.group_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, active: row.active !== false, registeredAt: row.created_at };
-    }))));
+    }));
+    // Filtering and paging happen here, not in the browser (brief PERF-01): the
+    // screen used to download every student and narrow them client-side.
+    const q = String(body.q ?? "").trim().toLowerCase();
+    const status = String(body.status ?? "");
+    const filtered = all.filter((row) => {
+      if (body.department && row.departmentId !== body.department) return false;
+      if (body.year && String(row.year ?? "") !== String(body.year)) return false;
+      if (body.section && String(row.section ?? "") !== String(body.section)) return false;
+      if (body.bigGroup && String(row.bigGroup ?? "") !== String(body.bigGroup)) return false;
+      if (status === "active" && !row.active) return false;
+      if (status === "disabled" && row.active) return false;
+      if (q) {
+        const hay = `${row.name} ${row.email} ${row.studentCode} ${row.department} ${row.section ?? ""} ${row.year ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    // The export keeps returning a plain array of everything the filters matched.
+    if (full) return reply(filtered);
+    const wantsPaging = body.page !== undefined || body.pageSize !== undefined || q || body.department || body.year || body.section || body.bigGroup || status;
+    if (!wantsPaging) return reply(filtered);
+    const requested = Number(body.pageSize);
+    const pageSize = Number.isInteger(requested) && requested > 0 ? Math.min(requested, 500) : filtered.length;
+    const requestedPage = Number(body.page);
+    const page = Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+    const start = (page - 1) * (pageSize || filtered.length);
+    return reply({ students: pageSize ? filtered.slice(start, start + pageSize) : filtered, total: filtered.length, page, pageSize: pageSize || filtered.length });
   }
 
   if (action === "students-reveal") {

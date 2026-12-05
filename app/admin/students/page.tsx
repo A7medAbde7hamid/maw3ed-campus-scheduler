@@ -28,6 +28,7 @@ export default function StudentsAdminPage() {
   const [sectionFilter, setSectionFilter] = useState(""); const [bigFilter, setBigFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(25); const [printAll, setPrintAll] = useState(false);
+  const [total, setTotal] = useState(0); const [printRows, setPrintRows] = useState<Student[]>([]);
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [addOpen, setAddOpen] = useState(false); const [addForm, setAddForm] = useState(emptyAdd); const [lookup, setLookup] = useState<Lookup | null>(null);
   const [editTarget, setEditTarget] = useState<Student | null>(null); const [editForm, setEditForm] = useState({ name: "", email: "", studentCode: "", departmentId: "", groupId: "" });
@@ -37,39 +38,46 @@ export default function StudentsAdminPage() {
 
   useEffect(() => { if (isPending) return; if (!session) router.replace("/login"); else if (user?.campusRole !== "system_admin") router.replace("/"); }, [isPending, router, session, user?.campusRole]);
 
+  // The filters and the page are the server's job: the screen never downloads the
+  // whole student body any more, only the page it shows.
+  function filterParams(): Record<string, string> {
+    const out: Record<string, string> = {};
+    const q = query.trim(); if (q) out.q = q;
+    if (deptFilter) out.department = deptFilter;
+    if (yearFilter) out.year = yearFilter;
+    if (sectionFilter) out.section = sectionFilter;
+    if (bigFilter) out.bigGroup = bigFilter;
+    if (statusFilter) out.status = statusFilter;
+    return out;
+  }
   async function load() {
+    const params = new URLSearchParams({ ...filterParams(), page: String(page), pageSize: String(pageSize) });
     const [list, opts] = await Promise.all([
-      fetch("/api/admin/students", { cache: "no-store" }),
+      fetch(`/api/admin/students?${params.toString()}`, { cache: "no-store" }),
       fetch("/api/admin/students/options", { cache: "no-store" }),
     ]);
     if (!list.ok) { setError("تعذر تحميل الطلاب."); return; }
-    setStudents(await list.json());
+    const data = await list.json();
+    const rows: Student[] = Array.isArray(data) ? data : data.students ?? [];
+    const count = Array.isArray(data) ? data.length : Number(data.total ?? 0);
+    setTotal(count);
+    setStudents(rows);
+    // A filter narrowed the list under the current page: start again from the first.
+    if (!Array.isArray(data) && !rows.length && count > 0 && page > 1) { setPage(1); return; }
     if (opts.ok) { const o = await opts.json(); setDepartments(o.departments ?? []); setGroups(o.groups ?? []); }
   }
-  useEffect(() => { if (user?.campusRole === "system_admin") void load(); }, [user?.campusRole]);
+  const filterKey = JSON.stringify(filterParams());
+  useEffect(() => {
+    if (user?.campusRole !== "system_admin") return;
+    const timer = setTimeout(() => { void load(); }, query.trim() ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [user?.campusRole, filterKey, page, pageSize]);
 
-  // Every filter narrows the same list; the table and the CSV both use it.
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (students ?? []).filter((s) => {
-      if (q) {
-        const haystack = `${s.name} ${s.email} ${s.studentCode} ${s.department} ${s.section ?? ""} ${s.year ? yearNames[s.year] : ""}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      if (deptFilter && s.departmentId !== deptFilter) return false;
-      if (yearFilter && String(s.year ?? "") !== yearFilter) return false;
-      if (sectionFilter && String(s.section ?? "") !== sectionFilter) return false;
-      if (bigFilter && String(s.bigGroup ?? "") !== bigFilter) return false;
-      if (statusFilter === "active" && !s.active) return false;
-      if (statusFilter === "disabled" && s.active) return false;
-      return true;
-    });
-  }, [students, query, deptFilter, yearFilter, sectionFilter, bigFilter, statusFilter]);
-
-  const size = pageSize || rows.length || 1;
-  const totalPages = Math.max(1, Math.ceil(rows.length / size));
+  const rows = students ?? [];
+  const size = pageSize || total || 1;
+  const totalPages = Math.max(1, Math.ceil((total || 0) / size));
   const current = Math.min(page, totalPages);
-  const visible = printAll ? rows : rows.slice((current - 1) * size, current * size);
+  const visible = printAll ? printRows : rows;
   const sectionChoices = useMemo(() => {
     const set = new Set<number>();
     groups.forEach((g) => { if ((!deptFilter || g.departmentId === deptFilter) && (!yearFilter || String(g.year) === yearFilter)) set.add(g.section); });
@@ -91,19 +99,22 @@ export default function StudentsAdminPage() {
   // Neutralise spreadsheet formulas: cells starting with = + - @ tab or CR get a leading apostrophe.
   const safe = (v: unknown) => { const t = String(v ?? ""); return /^[=+\-@\t\r]/.test(t) ? `'${t}` : t; };
   async function exportCsv() {
-    const r = await fetch("/api/admin/students", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ full: true }) });
+    const r = await fetch("/api/admin/students", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ full: true, ...filterParams() }) });
     if (!r.ok) { setError("تعذر التصدير."); return; }
-    const all: Student[] = await r.json(); const ids = new Set(rows.map((x) => x.id));
+    const all: Student[] = await r.json();
     const head = ["الاسم", "البريد", "الرقم القومي", "كود الطالب", "القسم", "الفرقة", "المجموعة الكبيرة", "السكشن", "الحالة", "تاريخ التسجيل"];
     const cell = (v: unknown) => `"${safe(v).replace(/"/g, '""')}"`;
-    const body = all.filter((x) => ids.has(x.id)).map((s) => [s.name, s.email, s.nationalId ? `'${s.nationalId}` : "", s.studentCode, s.department, s.year ? yearNames[s.year] : "", s.bigGroup ?? "", s.section ?? "", s.active ? "نشط" : "معطّل", s.registeredAt.slice(0, 10)].map(cell).join(","));
+    const body = all.map((s) => [s.name, s.email, s.nationalId ? `'${s.nationalId}` : "", s.studentCode, s.department, s.year ? yearNames[s.year] : "", s.bigGroup ?? "", s.section ?? "", s.active ? "نشط" : "معطّل", s.registeredAt.slice(0, 10)].map(cell).join(","));
     const blob = new Blob(["\ufeff" + [head.map(cell).join(","), ...body].join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "maw3ed-students.csv"; a.click(); URL.revokeObjectURL(a.href);
   }
   // The print view prints every filtered row, not just the page on screen.
-  function exportPdf() {
+  async function exportPdf() {
     setPrintAll(true);
-    setTimeout(() => { window.print(); setPrintAll(false); }, 250);
+    setPrintRows([]);
+    const r = await fetch("/api/admin/students", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ full: true, ...filterParams() }) });
+    if (r.ok) setPrintRows(await r.json());
+    setTimeout(() => { window.print(); setPrintAll(false); setPrintRows([]); }, 250);
   }
 
   function openAdd() { setAddForm(emptyAdd); setLookup(null); setFormError(""); setAddOpen(true); }
@@ -174,7 +185,7 @@ export default function StudentsAdminPage() {
   if (isPending || !session || user?.campusRole !== "system_admin") return <main className="auth-loading">جارٍ التحقق من الصلاحية…</main>;
   const delCode = delTarget ? (delTarget.studentCode || delTarget.email) : "";
   return <main className="students-page" dir="rtl">
-    <header className="students-head no-print"><div><span className="students-kicker"><ShieldCheck size={14}/> بيانات حساسة · لمسؤول النظام فقط</span><h1><Users size={22}/> الطلاب المسجلون</h1><p>{students ? `${rows.length} من ${students.length} طالب` : "جارٍ التحميل…"}</p></div>
+    <header className="students-head no-print"><div><span className="students-kicker"><ShieldCheck size={14}/> بيانات حساسة · لمسؤول النظام فقط</span><h1><Users size={22}/> الطلاب المسجلون</h1><p>{students ? `${total} طالب${filtersOn ? " مطابق للفلاتر" : ""}` : "جارٍ التحميل…"}</p></div>
       <div className="students-actions"><button type="button" onClick={openAdd}><Plus size={16}/> إضافة طالب</button><button type="button" className="secondary" onClick={exportPdf}><FileText size={16}/> تصدير PDF</button><button type="button" className="secondary" onClick={exportCsv}><Download size={16}/> CSV</button><a href="/">رجوع للوحة</a></div></header>
 
     <section className="students-filters no-print">
@@ -196,7 +207,7 @@ export default function StudentsAdminPage() {
     </tbody></table></div>
 
     <footer className="students-pager no-print">
-      <span>عرض {rows.length ? (current - 1) * size + 1 : 0}–{Math.min(current * size, rows.length)} من {rows.length}</span>
+      <span>عرض {rows.length ? (current - 1) * size + 1 : 0}–{Math.min(current * size, total)} من {total}</span>
       <span className="pager-controls">
         <select aria-label="عدد الصفوف" value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>{pageSizes.map((n) => <option key={n} value={n}>{n ? `${n} في الصفحة` : "الكل"}</option>)}</select>
         <button type="button" disabled={current <= 1} onClick={() => setPage(1)}>الأولى</button>

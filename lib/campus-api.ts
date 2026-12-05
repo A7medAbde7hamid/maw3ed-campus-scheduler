@@ -16,6 +16,18 @@ export async function callCampusApi(action: string, request?: Request) {
   return invoke("/functions/v1/campus-api", { ...input, action }, session.access_token);
 }
 
+// Same authenticated call as callCampusApi, for a caller that has already parsed
+// the input instead of forwarding a Request.
+export async function callCampusApiWith(action: string, input: Record<string, unknown>) {
+  if (!apiUrl || !publishableKey) return NextResponse.json({ error: "اتصال قاعدة بيانات Supabase غير مكتمل." }, { status: 503 });
+  const supabase = await createClient();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user) return NextResponse.json({ error: "سجّل الدخول أولًا." }, { status: 401 });
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) return NextResponse.json({ error: "انتهت الجلسة. سجّل الدخول مرة أخرى." }, { status: 401 });
+  return invoke("/functions/v1/campus-api", { ...input, action }, session.access_token);
+}
+
 export async function callPublicCampusApiWith(action: string, input: Record<string, unknown>) {
   if (!apiUrl || !publishableKey) return NextResponse.json({ error: "اتصال قاعدة بيانات Supabase غير مكتمل." }, { status: 503 });
   return invoke("/functions/v1/campus-api", { ...input, action });
