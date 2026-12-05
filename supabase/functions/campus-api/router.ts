@@ -606,27 +606,24 @@ export async function handler(request: Request): Promise<Response> {
       // Untouched sessions keep their status. Only new or edited ones go back to draft.
       const oldById = new Map(current.schedule.sessions.map((item: any) => [item.id, item]));
       const strip = (item: any) => JSON.stringify({ ...item, status: undefined, submittedBy: undefined, approvedBy: undefined, note: undefined });
-      let changed = false;
       const mine = body.sessions.filter((item: any) => inScope(item)).map((item: any) => {
         const old: any = oldById.get(item.id);
         if (old && inScope(old) && strip(old) === strip(item)) return old;
-        changed = true;
         return { ...item, status: "draft", submittedBy: undefined, approvedBy: undefined };
       });
-      if (current.schedule.sessions.filter((item: any) => inScope(item)).length !== mine.length) changed = true;
       const combined = [...theirs, ...mine];
       const serverView = { ...current.schedule, sessions: combined };
       const invalidMine = validateSchedule(serverView);
       if (invalidMine) return reply({ error: invalidMine }, 400);
       const issue = mine.flatMap((session: any) => findIssues(session, combined, current.schedule.rooms).map((message: string) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: "لا يمكن حفظ موعد يتعارض مع حجز أو صيانة.", conflicts: [issue] }, 409);
-      next = { ...current.schedule, sessions: combined, published: changed ? false : current.schedule.published } as Schedule;
+      next = { ...current.schedule, sessions: combined } as Schedule;
     } else {
       const issue = body.sessions.flatMap((session: any) => findIssues(session, body.sessions.filter((other: any) => other.id !== session.id), body.rooms).map((message: string) => ({ session: session.title, message })))[0];
       if (issue) return reply({ error: "أصلح تعارضات الجدول قبل الحفظ.", conflicts: [issue] }, 409);
       const invalidPublish = body.sessions.some((session: any) => session.status === "published" && !["approved", "published"].includes(current.schedule.sessions.find((old) => old.id === session.id)?.status ?? ""));
       if (invalidPublish) return reply({ error: "يجب اعتماد الجدول من رئيس القسم قبل نشره." }, 409);
-      next = { ...body, weekAnchor: (current.schedule as any).weekAnchor, published: false } as Schedule;
+      next = { ...body, weekAnchor: (current.schedule as any).weekAnchor } as Schedule;
     }
     // Repeated classes are reported back to the coordinator, never blocked
     // (owner decision, remediation brief section 6 rule 4).
@@ -761,7 +758,7 @@ export async function handler(request: Request): Promise<Response> {
       if (transition === "return") return { ...item, status: nextStatus, note };
       return { ...item, status: nextStatus };
     });
-    const next = { ...current.schedule, sessions, published: transition === "publish" ? sessions.every((item) => item.status === "published") : current.schedule.published } as Schedule;
+    const next = { ...current.schedule, sessions } as Schedule;
     const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: `schedule-${transition}` });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     const transitionLogged = await audit(authUser.id, `schedule-${transition}`, `${selected.length} مواعيد: ${selected.slice(0, 3).map((item) => item.title).join("، ")}${selected.length > 3 ? "…" : ""}`);

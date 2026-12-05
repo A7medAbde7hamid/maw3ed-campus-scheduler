@@ -20,7 +20,7 @@ const yearNames: Record<number, string> = { 1: "الأولى", 2: "الثاني�
 function parseSchedule(raw: unknown): ScheduleData | null {
   const value = raw as Partial<ScheduleData> | null;
   if (!value || !Array.isArray(value.sessions) || !Array.isArray(value.rooms) || !Array.isArray(value.departments) || !Array.isArray(value.groups)) return null;
-  return { sessions: value.sessions, rooms: value.rooms, departments: value.departments, groups: value.groups, published: value.published === true, semester: value.semester ?? "", weekAnchor: value.weekAnchor };
+  return { sessions: value.sessions, rooms: value.rooms, departments: value.departments, groups: value.groups, semester: value.semester ?? "", weekAnchor: value.weekAnchor };
 }
 
 export default function AccountsPage() {

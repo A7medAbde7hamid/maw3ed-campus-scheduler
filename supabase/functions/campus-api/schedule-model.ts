@@ -99,8 +99,14 @@ export async function readSchedule() {
 }
 
 export async function saveSchedule(userId: string, currentVersion: number, data: Schedule, options?: { previous?: Schedule; action?: string }) {
+  // The timetable no longer carries a global "published" flag: the truth is each
+  // session's own status, so no single boolean can claim the schedule is or is
+  // not published while one unrelated session sits in draft. Drop the old key
+  // if a client or an older snapshot still sends it.
+  const clean = { ...(data as any) };
+  delete clean.published;
   const { data: saved, error } = await admin.from("campus_schedule")
-    .update({ data, version: currentVersion + 1, updated_at: new Date().toISOString(), updated_by: userId })
+    .update({ data: clean, version: currentVersion + 1, updated_at: new Date().toISOString(), updated_by: userId })
     .eq("id", "current").eq("version", currentVersion).select("version").maybeSingle();
   if (error) throw error;
   if (!saved) return false;

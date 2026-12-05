@@ -11,7 +11,7 @@ import "../../login/login.css";
 function parseSchedule(raw: unknown): ScheduleData | null {
   const value = raw as Partial<ScheduleData> | null;
   if (!value || !Array.isArray(value.sessions) || !Array.isArray(value.rooms) || !Array.isArray(value.departments) || !Array.isArray(value.groups)) return null;
-  return { sessions: value.sessions, rooms: value.rooms, departments: value.departments, groups: value.groups, published: value.published === true, semester: value.semester ?? "", weekAnchor: value.weekAnchor };
+  return { sessions: value.sessions, rooms: value.rooms, departments: value.departments, groups: value.groups, semester: value.semester ?? "", weekAnchor: value.weekAnchor };
 }
 
 export default function RoomsAdminPage(){const router=useRouter();const{data:session,isPending}=authClient.useSession();const[rooms,setRooms]=useState<Room[]>([]);const[message,setMessage]=useState("");const[draft,setDraft]=useState({id:"",name:"",building:"A",capacity:""});const user=session?.user as({campusRole?:string}|undefined);

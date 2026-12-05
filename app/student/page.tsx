@@ -21,7 +21,6 @@ function parseSchedule(raw: unknown): ScheduleData | null {
     rooms: value.rooms,
     departments: value.departments,
     groups: value.groups,
-    published: value.published === true,
     semester: value.semester ?? "",
     weekAnchor: value.weekAnchor,
   };

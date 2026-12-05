@@ -26,7 +26,7 @@ export default function ImportPage() {
   async function doImport() {
     if (!data || !valid.length) return;
     setBusy(true); setMessage("");
-    const r = await fetch("/api/schedule", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...data, sessions: [...data.sessions, ...valid.map((p) => p.session!)], published: false }) });
+    const r = await fetch("/api/schedule", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...data, sessions: [...data.sessions, ...valid.map((p) => p.session!)] }) });
     const d = await r.json().catch(() => ({}));
     setBusy(false);
     if (!r.ok) { setMessage(d.error ?? "تعذر الاستيراد."); return; }

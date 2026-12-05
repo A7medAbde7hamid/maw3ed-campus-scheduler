@@ -21,9 +21,9 @@ export type Session = {
 
 export type Schedule = {
   departments: Department[]; rooms: Room[]; sessions: Session[]; groups: StudyGroup[];
-  published: boolean; semester: string; weekAnchor?: string; window?: { start: number; end: number };
+  semester: string; weekAnchor?: string; window?: { start: number; end: number };
 };
 
 export const emptySchedule: Schedule = {
-  departments: [], rooms: [], sessions: [], groups: [], published: false, semester: "",
+  departments: [], rooms: [], sessions: [], groups: [], semester: "",
 };

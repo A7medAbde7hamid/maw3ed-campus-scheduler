@@ -72,7 +72,7 @@ a corrupted or hand-edited row cannot be restored into the live schedule.
 `maw3ed-schedule-v<version>.json` containing:
 
 ```json
-{ "version": 42, "exportedAt": "2026-12-05T…", "schedule": { "departments": [], "rooms": [], "sessions": [], "groups": [], "published": false, "semester": "", "weekAnchor": "2026-11-28" } }
+{ "version": 42, "exportedAt": "2026-12-05T…", "schedule": { "departments": [], "rooms": [], "sessions": [], "groups": [], "semester": "", "weekAnchor": "2026-11-28" } }
 ```
 
 Keep the file somewhere outside the app. To restore it by hand (for example on a

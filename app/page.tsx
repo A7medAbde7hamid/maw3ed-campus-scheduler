@@ -33,7 +33,7 @@ export default function Home() {
   const [authReady, setAuthReady] = useState(false);
   // Starts empty on purpose: showing a placeholder college timetable before the real one
 // loads is how fake data leaks into screenshots and decisions.
-  const [data, setData] = useState<ScheduleData>({ departments: [], rooms: [], sessions: [], groups: [], published: false, semester: "" });
+  const [data, setData] = useState<ScheduleData>({ departments: [], rooms: [], sessions: [], groups: [], semester: "" });
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -83,7 +83,7 @@ export default function Home() {
     setLoadError("");
     fetch("/api/schedule").then(async (r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }).then((remote) => {
       if (remote?.departments && remote?.rooms && remote?.sessions) {
-        setData({ departments: remote.departments, rooms: remote.rooms, sessions: remote.sessions, groups: remote.groups ?? [], published: remote.published ?? false, semester: remote.semester ?? "", window: remote.window, weekAnchor: remote.weekAnchor });
+        setData({ departments: remote.departments, rooms: remote.rooms, sessions: remote.sessions, groups: remote.groups ?? [], semester: remote.semester ?? "", window: remote.window, weekAnchor: remote.weekAnchor });
         setWeekFilter(currentWeek(remote.weekAnchor));
         setStorage("supabase"); setLoaded(true);
       } else setLoadError("استجابة غير مكتملة من الخادم.");
@@ -198,7 +198,7 @@ export default function Home() {
   }
   async function removeSession(session: Session) {
     if (!window.confirm(`حذف «${session.title}» (${weekdays[session.day]} ${hourLabel(session.start)})؟`)) return;
-    const saved = await save({ ...data, sessions: data.sessions.filter((item) => item.id !== session.id), published: false });
+    const saved = await save({ ...data, sessions: data.sessions.filter((item) => item.id !== session.id) });
     if (saved) notify("حُذف الموعد.");
   }
   async function addSession(event: React.FormEvent) {
@@ -212,7 +212,7 @@ export default function Home() {
       return;
     }
     const sessions = existing ? data.sessions.map((item) => item.id === existing.id ? candidate : item) : [...data.sessions, candidate];
-    const saved = await save({ ...data, sessions, published: false });
+    const saved = await save({ ...data, sessions });
     if (!saved) return;
     setModal(null); setEditingId(null);
     setChecked(false);

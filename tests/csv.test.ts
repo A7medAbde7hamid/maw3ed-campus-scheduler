@@ -17,7 +17,6 @@ const data: ScheduleData = {
     { id: "cs-y1-g1", departmentId: "cs", year: 1, section: 1, label: "CS Y1 · م1" },
   ],
   sessions: [],
-  published: false,
   semester: "الفصل الأول",
 };
 
