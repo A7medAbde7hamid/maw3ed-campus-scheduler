@@ -119,13 +119,26 @@ function clientIp(request: Request) {
   };
   return pick("cf-connecting-ip") ?? pick("sb-forwarded-for") ?? "unknown";
 }
+// Bounded, predictable cleanup (brief PERF-03): the old version deleted at random
+// with a 2% chance per request, so a quiet period could leave rows forever and a
+// busy one could run the delete on every call. Now at most one cleanup every ten
+// minutes, marked by a row of its own, and it never touches a fresh row.
+async function cleanupRateLimit() {
+  const marker = "__cleanup";
+  const recent = new Date(Date.now() - 600000).toISOString();
+  const { data } = await admin.from("campus_rate_limit").select("id").eq("bucket", marker).gte("created_at", recent).limit(1);
+  if (data?.length) return;
+  await admin.from("campus_rate_limit").insert({ bucket: marker });
+  await admin.from("campus_rate_limit").delete().lt("created_at", new Date(Date.now() - 86400000).toISOString());
+}
+
 async function rateLimited(bucket: string, max: number, windowSeconds: number) {
   const since = new Date(Date.now() - windowSeconds * 1000).toISOString();
   const { count, error } = await admin.from("campus_rate_limit").select("id", { count: "exact", head: true }).eq("bucket", bucket).gte("created_at", since);
   if (error) return false;
   if ((count ?? 0) >= max) return true;
   await admin.from("campus_rate_limit").insert({ bucket });
-  if (Math.random() < 0.02) await admin.from("campus_rate_limit").delete().lt("created_at", new Date(Date.now() - 86400000).toISOString());
+  await cleanupRateLimit();
   return false;
 }
 async function recentCount(bucket: string, windowSeconds: number) {
@@ -367,11 +380,10 @@ async function handler(request: Request): Promise<Response> {
   }
 
   if (action === "health") {
-    const [schedule, setup] = await Promise.all([
-      admin.from("campus_schedule").select("id").eq("id", "current").maybeSingle(),
-      admin.from("campus_setup_state").select("id").eq("id", 1).maybeSingle(),
-    ]);
-    const ok = !schedule.error && !setup.error && !!schedule.data && !!setup.data;
+    // One cheap read is enough to prove the database answers (brief PERF-02).
+    // The old version made two requests per call, and monitors poll this.
+    const { error } = await admin.from("campus_setup_state").select("id").eq("id", 1).maybeSingle();
+    const ok = !error;
     return reply({ ok, storage: ok ? "supabase" : "unavailable" }, ok ? 200 : 503);
   }
 
@@ -528,17 +540,23 @@ async function handler(request: Request): Promise<Response> {
     const codes = new Map((registry ?? []).filter((row: any) => row.claimed_by).map((row: any) => [row.claimed_by, row.student_code]));
     const full = body.full === true;
     if (full) await audit(authUser.id, "students-export", `${students?.length ?? 0} rows`);
+    // National IDs are never decrypted to build a list. Loading them here meant
+    // every plain list request unlocked every ID just to show four digits
+    // (brief PERF-01). The list says only whether an ID exists; the value comes
+    // from students-reveal (one student, audited) or the audited full export.
     const decrypted = new Map<string, string>();
-    let decryptFailures = 0;
-    for (const row of privates ?? []) {
-      try { decrypted.set((row as any).user_id, await decryptId((row as any).national_id_enc)); }
-      catch { decryptFailures += 1; }
+    if (full) {
+      let decryptFailures = 0;
+      for (const row of privates ?? []) {
+        try { decrypted.set((row as any).user_id, await decryptId((row as any).national_id_enc)); }
+        catch { decryptFailures += 1; }
+      }
+      if (decryptFailures) return reply({ error: `تعذر فك تشفير ${decryptFailures} رقم قومي. التصدير توقف حتى لا يخرج ملف ناقص. راجع مفتاح التشفير.` }, 500);
     }
-    if (full && decryptFailures) return reply({ error: `تعذر فك تشفير ${decryptFailures} رقم قومي. التصدير توقف حتى لا يخرج ملف ناقص. راجع مفتاح التشفير.` }, 500);
     return reply((await Promise.all((students ?? []).map(async (row: any) => {
       const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
       const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
-      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, nationalIdMasked: decrypted.get(row.id) ? `**********${decrypted.get(row.id)!.slice(-4)}` : "", studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", departmentId: row.department_id, department: department?.name ?? row.department_id, groupId: row.group_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, active: row.active !== false, registeredAt: row.created_at };
+      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, hasNationalId: Boolean(priv.get(row.id)), studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", departmentId: row.department_id, department: department?.name ?? row.department_id, groupId: row.group_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, active: row.active !== false, registeredAt: row.created_at };
     }))));
   }
 
