@@ -115,6 +115,8 @@ export async function saveSchedule(userId: string, currentVersion: number, data:
   return true;
 }
 
+const isHalfHour = (value: any) => typeof value === "number" && Number.isFinite(value) && Math.abs(value * 2 - Math.round(value * 2)) < 1e-9;
+
 export function validateSchedule(payload: any): string | null {
   if (!payload || !Array.isArray(payload.rooms) || !Array.isArray(payload.sessions) || !Array.isArray(payload.departments) || !Array.isArray(payload.groups)) return "بيانات الجدول غير مكتملة.";
   const ids = new Set<string>();
@@ -126,7 +128,7 @@ export function validateSchedule(payload: any): string | null {
     const roomExists = payload.rooms.some((room: any) => room.id === session.roomId);
     const departmentExists = payload.departments.some((department: any) => department.id === session.departmentId);
     const group = payload.groups.find((candidate: any) => candidate.id === session.groupId);
-    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isInteger(session.start) || !Number.isInteger(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < window.start || session.end > window.end || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
+    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !isHalfHour(session.start) || !isHalfHour(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < window.start || session.end > window.end || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
   }
   return null;
 }

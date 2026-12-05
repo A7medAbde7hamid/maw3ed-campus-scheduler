@@ -93,8 +93,9 @@ describe("row validation", () => {
     expect(parse([row({ start: "11", end: "11" })])[0].errors).toContain("وقت النهاية لازم يكون بعد وقت البداية");
   });
 
-  it("rejects a half hour", () => {
-    expect(parse([row({ start: "9.5" })])[0].errors).toContain("الوقت لازم يكون ساعة كاملة (رقم صحيح)");
+  it("accepts a half hour and rejects a quarter hour", () => {
+    expect(parse([row({ start: "9.5" })])[0].errors).toEqual([]);
+    expect(parse([row({ start: "9.25" })])[0].errors).toContain("الوقت بخطوات نصف ساعة (مثال 09:30)");
   });
 
   it("rejects an unknown week", () => {

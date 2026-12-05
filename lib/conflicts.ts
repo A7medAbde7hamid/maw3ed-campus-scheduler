@@ -1,4 +1,5 @@
 import type { Room, Session } from "./types";
+import { formatTime } from "./time";
 
 // The room every online session points at. It is never treated as a physical room.
 export const ONLINE_ROOM_ID = "Online";
@@ -63,7 +64,7 @@ export function timesOverlap(a: Session, b: Session): boolean {
 }
 
 const normalizeName = (value?: string) => (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-const timeLabel = (session: Session) => `${session.start}:00–${session.end}:00`;
+const timeLabel = (session: Session) => `${formatTime(session.start)}–${formatTime(session.end)}`;
 
 export function findConflicts(candidate: Session, sessions: Session[], rooms: Room[]): Conflict[] {
   const room = rooms.find((item) => item.id === candidate.roomId);

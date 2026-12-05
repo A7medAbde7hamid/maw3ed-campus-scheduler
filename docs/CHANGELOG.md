@@ -1,3 +1,11 @@
+## 2026-12-05 — نصف ساعة كأصغر مدة للموعد (قرار المالك 1)
+
+- `lib/time.ts`: مصدر واحد لتنسيق الوقت (`formatTime`) والتحقق من خطوة نصف الساعة (`isHalfHourStep`) وبناء خيارات النموذج (`timeOptions`).
+- `lib/schedule-rules.ts` + `supabase/functions/campus-api/schedule-model.ts`: القبول أصبح مضاعفات 0.5 ساعة، وأي قيمة غير ذلك تُرفض برسالة واضحة. البيانات القديمة (ساعات كاملة) تبقى صحيحة.
+- نموذج الموعد في اللوحة يعرض كل أنصاف الساعات داخل نافذة اليوم.
+- تصدير ICS يكتب الدقائق فعليًا (`093000`) بدل `090000`.
+- شاشات الطالب (التطبيق والبوابة) والإشعارات تعرض الوقت عبر `formatTime`.
+- اختبارات جديدة في `tests/time.test.ts` (تنسيق، تحقق، خيارات، ICS).
 # Changelog
 
 Newest first. One entry per shipped change, with the commit subject.

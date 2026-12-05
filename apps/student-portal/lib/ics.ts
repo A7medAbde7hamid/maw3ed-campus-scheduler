@@ -3,6 +3,8 @@
 export type IcsSession = { id: string; title: string; course?: string; type?: string; day: number; week?: number; start: number; end: number; roomId: string; instructor?: string };
 
 const pad = (n: number) => String(n).padStart(2, "0");
+// Decimal hours to HHMM: 9 -> 0900, 9.5 -> 0930 (30-minute steps, owner decision 1).
+const hhmm = (value: number) => `${pad(Math.floor(value))}${pad(Math.round((value - Math.floor(value)) * 60))}`;
 const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 const WEEKS = 16;
 
@@ -88,7 +90,7 @@ export function buildIcs(sessions: IcsSession[], opts: { anchor: string; calenda
     const rule = s.week ? `RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=${WEEKS / 2}` : `RRULE:FREQ=WEEKLY;COUNT=${WEEKS}`;
     lines.push(
       "BEGIN:VEVENT", `UID:${esc(s.id)}@maw3ed`, `DTSTAMP:${stamp}`,
-      `DTSTART;TZID=Africa/Cairo:${date}T${pad(s.start)}0000`, `DTEND;TZID=Africa/Cairo:${date}T${pad(s.end)}0000`, rule,
+      `DTSTART;TZID=Africa/Cairo:${date}T${hhmm(s.start)}00`, `DTEND;TZID=Africa/Cairo:${date}T${hhmm(s.end)}00`, rule,
       `SUMMARY:${esc(s.title)}`, `LOCATION:${esc(room)}`,
       `DESCRIPTION:${esc([s.type, s.instructor, s.week ? `الأسبوع ${s.week}` : ""].filter(Boolean).join(" - "))}`,
       "END:VEVENT",

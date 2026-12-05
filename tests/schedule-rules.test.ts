@@ -18,7 +18,8 @@ describe("session window", () => {
     expect(checkSessionTime(11, 9)).toBe("end-not-after-start");
   });
   it("rejects half hours, which the grid cannot place", () => {
-    expect(checkSessionTime(9.5, 11)).toBe("not-integer");
+    expect(checkSessionTime(9.5, 11)).toBeNull();
+    expect(checkSessionTime(9.25, 11)).toBe("not-half-hour");
   });
   it("explains the limit in Arabic", () => {
     expect(describeTimeIssue("start-too-early")).toContain(String(SCHEDULE_RULES.minStart));

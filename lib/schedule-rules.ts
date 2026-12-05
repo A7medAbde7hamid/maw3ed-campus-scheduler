@@ -10,6 +10,8 @@
 // the system admin to set it (brief section 6, rule 3), starting at 08:00-22:00,
 // which is the window the server has always enforced. It is stored on the
 // schedule itself as `window`, so it travels with the timetable.
+import { isHalfHourStep } from "./time";
+
 export const SCHEDULE_RULES = {
   minStart: 8,
   maxEnd: 22,
@@ -28,10 +30,10 @@ export function resolveWindow(source?: { window?: Partial<SessionWindow> } | nul
   return { start, end };
 }
 
-export type TimeIssue = "not-integer" | "start-too-early" | "end-too-late" | "end-not-after-start";
+export type TimeIssue = "not-half-hour" | "start-too-early" | "end-too-late" | "end-not-after-start";
 
 export function checkSessionTime(start: number, end: number, window: SessionWindow = DEFAULT_WINDOW): TimeIssue | null {
-  if (!Number.isInteger(start) || !Number.isInteger(end)) return "not-integer";
+  if (!isHalfHourStep(start) || !isHalfHourStep(end)) return "not-half-hour";
   if (start < window.start) return "start-too-early";
   if (end > window.end) return "end-too-late";
   if (end <= start) return "end-not-after-start";
@@ -40,8 +42,8 @@ export function checkSessionTime(start: number, end: number, window: SessionWind
 
 export function describeTimeIssue(issue: TimeIssue, window: SessionWindow = DEFAULT_WINDOW): string {
   switch (issue) {
-    case "not-integer":
-      return "الوقت لازم يكون ساعة كاملة (رقم صحيح)";
+    case "not-half-hour":
+      return "الوقت بخطوات نصف ساعة (مثال 09:30)";
     case "start-too-early":
       return `أقرب بداية مسموحة ${window.start}:00`;
     case "end-too-late":
