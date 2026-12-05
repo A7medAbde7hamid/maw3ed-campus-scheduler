@@ -6,7 +6,7 @@ Last run: 2026-12-05, commit `a87e61e` + phase 1 changes, local `main`.
 
 | Suite | Command | Result |
 | --- | --- | --- |
-| Unit and rule tests | `npx vitest run` | 8 files, 97 tests, all passing |
+| Unit and rule tests | `npx vitest run` | 9 files, 103 tests, all passing |
 | Type check | `npx tsc --noEmit` | clean |
 | Lint | `npx eslint .` | 0 errors, 31 pre-existing warnings |
 | Production build | `next build` | passes |

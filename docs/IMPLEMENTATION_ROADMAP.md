@@ -34,7 +34,14 @@ forms, CSV import, ICS export and the server validator together.
 Room capacity and type, in-app notifications, bulk editing, department/group
 editing, PDF and Excel export, change history on records, creator assignment
 scopes (already enforced; needs UI clarity), approval workflow polish, room
-maintenance improvements, responsive grid, half-hour durations.
+maintenance improvements, responsive grid.
+
+Done so far in Phase 2: half-hour durations (`lib/time.ts`, validators, form
+options, ICS minutes, CSV import) — shipped in `1cd9495` and verified on the live
+board.
+
+Still open: room capacity and type need group sizes and room data the college has
+not entered yet, so they land as warnings once the data exists.
 
 ## Phase 3 — medium-term (1-3 months)
 
