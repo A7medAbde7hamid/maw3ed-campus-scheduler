@@ -59,6 +59,7 @@ export default function ImportPage() {
         <a className="review-return" style={{ padding: "9px 12px", borderRadius: 8, fontSize: 12, textDecoration: "none" }} href={`data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`} download="maw3ed-import-template.csv">تحميل نموذج</a>
       </div>
       <textarea value={csv} onChange={(e) => setCsv(e.target.value)} dir="ltr" rows={6} placeholder="أو الصق محتوى CSV هنا" style={{ width: "100%", font: "12px monospace", padding: 10, border: "1px solid #e2e8e1", borderRadius: 8 }} />
+      {!!csv.trim() && !parsed.length && <p className="review-message">الملف مفيهوش صفوف بيانات. أضف صفًا واحدًا على الأقل تحت صف الأعمدة.</p>}
       {!!parsed.length && <>
         <p style={{ fontSize: 12 }}><b>{valid.length}</b> صف صالح، <b>{parsed.length - valid.length}</b> فيه خطأ.</p>
         {parsed.filter((p) => p.errors.length).slice(0, 30).map((p) => <div key={p.line} className="review-message" style={{ background: "#fdf0ec", color: "#9a4a33", marginBottom: 6 }}>سطر {p.line}: {p.errors.join("، ")}</div>)}
