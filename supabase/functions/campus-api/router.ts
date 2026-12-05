@@ -6,13 +6,14 @@ import { audit, auditMany, cairoToday, rateLimited, recentCount, tooMany } from 
 import { resolveWindow } from "./rules.ts";
 import { ONLINE_ROOM_ID, findIssues, findWarnings, maintenanceMatch, readSchedule, roomClosedFor, rosterName, saveSchedule, validateSchedule } from "./schedule-model.ts";
 import { applyPublishedProtection } from "./publish-guard.ts";
-import { NOTIFY_AUDIENCE, notificationFor, recipientsOf } from "./notify-rules.ts";
+import { NOTIFY_AUDIENCE, emailAudience, notificationFor, recipientsOf } from "./notify-rules.ts";
+import { mailBody, mailConfigured, sendMail } from "./mail.ts";
 import { extractCatalog } from "./catalog-import.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
 import { delegatedDepartments } from "./delegation.ts";
 
 // Bump this on every deploy of the function.
-const API_BUILD = "2026-12-05.2";
+const API_BUILD = "2026-12-05.3";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
 import type { Schedule } from "./baseline.ts";
@@ -883,7 +884,28 @@ export async function handler(request: Request): Promise<Response> {
     } catch (error) {
       console.error("campus-api: notification step failed", error);
     }
-    return reply({ saved: true, action: transition, status: nextStatus, notified, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
+    // Email goes to the same people the notification names, plus the students of
+    // the groups a publish touches. It is best effort in the same way: a mail
+    // failure is counted and logged, and never undoes the step that saved.
+    let emailed = 0;
+    try {
+      if (mailConfigured()) {
+        const groups = [...new Set(selected.map((item) => item.groupId).filter(Boolean))] as string[];
+        const roles = [...new Set([...(NOTIFY_AUDIENCE[transition as string]?.roles ?? []), ...(transition === "publish" ? ["student"] : [])])];
+        const { data: people } = await admin.from("campus_profiles").select("id,email,campus_role,department_id,group_id,active,display_name").in("campus_role", roles);
+        const audience = emailAudience((people ?? []) as any[], transition as string, selected[0].departmentId, authUser.id, groups);
+        if (audience.length) {
+          const text = notificationFor(transition as string, selected.length, profile.display_name, typeof note === "string" ? note : undefined);
+          const studentMail = audience.every((person) => person.role === "student");
+          const link = studentMail ? `${portalOrigins[0]}/` : "https://maw3ed-campus-scheduler.vercel.app/";
+          const label = studentMail ? "افتح جدولك" : "افتح لوحة مَوعد";
+          emailed = await sendMail(audience, text.title, mailBody(text.title, text.body, link, label));
+        }
+      }
+    } catch (error) {
+      console.error("campus-api: email step failed", error);
+    }
+    return reply({ saved: true, action: transition, status: nextStatus, notified, emailed, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "maintenance-create") {

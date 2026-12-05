@@ -42,3 +42,39 @@ export function recipientsOf(people: NotifyPerson[], transition: string, departm
     .filter((person) => person.id !== actorId)
     .map((person) => person.id);
 }
+
+export type EmailPerson = {
+  id: string;
+  email?: string | null;
+  campus_role: string;
+  department_id?: string | null;
+  group_id?: string | null;
+  active?: boolean;
+  display_name?: string | null;
+};
+
+// Who gets an email for a step. The roles are the same people the in-app
+// notification already names; a publish also reaches the students of the groups
+// it touches, because they are the ones whose timetable changed. One message per
+// address, and an inactive account is never emailed.
+export function emailAudience(
+  people: EmailPerson[],
+  transition: string,
+  departmentId: string,
+  actorId: string,
+  groups: string[],
+): { email: string; name: string | null; role: string }[] {
+  const roleIds = new Set(recipientsOf(people, transition, departmentId, actorId));
+  const seen = new Set<string>();
+  const out: { email: string; name: string | null; role: string }[] = [];
+  for (const person of people) {
+    const email = (person.email ?? "").trim().toLowerCase();
+    if (!email || seen.has(email) || person.active === false) continue;
+    const byRole = roleIds.has(person.id);
+    const studentOfGroup = transition === "publish" && person.campus_role === "student" && Boolean(person.group_id) && groups.includes(person.group_id as string);
+    if (!byRole && !studentOfGroup) continue;
+    seen.add(email);
+    out.push({ email, name: person.display_name ?? null, role: person.campus_role });
+  }
+  return out;
+}
