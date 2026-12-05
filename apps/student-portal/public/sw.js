@@ -1,6 +1,6 @@
-const CACHE = "maw3ed-student-shell-v1";
+const CACHE = "maw3ed-student-shell-v2";
 self.addEventListener("install", (event) => { event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(["/offline.html", "/icon.svg"]))); self.skipWaiting(); });
-self.addEventListener("activate", (event) => { event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))); self.clients.claim(); });
+self.addEventListener("activate", (event) => { event.waitUntil(caches.keys().then(async (keys) => { await Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))); const cache = await caches.open(CACHE); const entries = await cache.keys(); if (entries.length > 80) await Promise.all(entries.slice(0, entries.length - 80).map((request) => cache.delete(request))); })); self.clients.claim(); });
 self.addEventListener("fetch", (event) => {
   const req = event.request, url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/auth/") || url.pathname.startsWith("/functions/")) return;
