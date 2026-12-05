@@ -48,6 +48,7 @@ export default function ImportPage() {
       {!!parsed.length && <>
         <p style={{ fontSize: 12 }}><b>{valid.length}</b> صف صالح، <b>{parsed.length - valid.length}</b> فيه خطأ.</p>
         {parsed.filter((p) => p.errors.length).slice(0, 30).map((p) => <div key={p.line} className="review-message" style={{ background: "#fdf0ec", color: "#9a4a33", marginBottom: 6 }}>سطر {p.line}: {p.errors.join("، ")}</div>)}
+        {parsed.filter((p) => p.warnings.length).slice(0, 30).map((p) => <div key={`w${p.line}`} className="review-message" style={{ background: "#fdf8ef", color: "#8a6a3a", marginBottom: 6 }}>تنبيه - سطر {p.line}: {p.warnings.join("، ")}</div>)}
         <button className="review-publish" disabled={!valid.length || busy} onClick={doImport}>{busy ? "جارٍ الاستيراد…" : `استيراد ${valid.length} موعد كمسودة`}</button>
       </>}
     </section>

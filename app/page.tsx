@@ -134,7 +134,10 @@ export default function Home() {
       const response = await fetch("/api/schedule", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) });
       const result = await response.json();
       if (!response.ok) { notify(result.error ?? "تعذر الحفظ في قاعدة البيانات."); return false; }
-      setData(next); setStorage("supabase"); return true;
+      setData(next); setStorage("supabase");
+      // Warnings never stop a save: the owner's rule is that a repeated class is a note, not a refusal.
+      if (Array.isArray(result.warnings) && result.warnings.length) notify(`تم الحفظ مع ${result.warnings.length} تنبيه: ${result.warnings[0]}`);
+      return true;
     } catch { notify("لم نتمكن من الاتصال بقاعدة البيانات."); return false; }
   }
 

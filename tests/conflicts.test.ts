@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicateOfSameGroup, findConflicts, maintenanceMatch, sameClass, timesOverlap, weeksOverlap } from "@/lib/conflicts";
+import { duplicateOfSameGroup, findConflicts, findWarnings, maintenanceMatch, sameClass, timesOverlap, weeksOverlap } from "@/lib/conflicts";
 import type { Room, Session } from "@/lib/types";
 
 const room = (over: Partial<Room> = {}): Room => ({ id: "A01", name: "قاعة A01", building: "A", state: "available", ...over });
@@ -117,13 +117,16 @@ describe("duplicate classes", () => {
     expect(sameClass(session(), shared)).toBe(true);
     expect(duplicateOfSameGroup(session(), shared)).toBe(false);
     expect(findConflicts(session(), [shared], rooms)).toEqual([]);
+    expect(findWarnings(session(), [shared])).toEqual([]);
   });
-  it("reports the same class twice for the same group", () => {
+  it("warns about the same class twice for the same group but never blocks the save", () => {
     const twice = session({ id: "s2" });
     expect(duplicateOfSameGroup(session(), twice)).toBe(true);
-    const found = findConflicts(session(), [twice], rooms);
-    expect(found.map((c) => c.kind)).toEqual(["duplicate"]);
-    expect(found[0].message).toContain("مكرر");
+    // The owner's rule: groups are not fixed and a repeated class is a note, not a refusal.
+    expect(findConflicts(session(), [twice], rooms)).toEqual([]);
+    const warnings = findWarnings(session(), [twice]);
+    expect(warnings.map((item) => item.kind)).toEqual(["duplicate"]);
+    expect(warnings[0].message).toContain("مرتين");
   });
   it("still reports a real room clash when the class is different", () => {
     const other = session({ id: "s2", title: "Networks", instructor: "Dr. Adel", groupId: "ai-y1-g2" });

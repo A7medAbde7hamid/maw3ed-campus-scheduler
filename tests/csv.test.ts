@@ -112,10 +112,11 @@ describe("row validation", () => {
 });
 
 describe("conflicts inside the file and against the saved schedule", () => {
-  it("reports the second row when the same class is repeated for the same group", () => {
+  it("warns about the second row when the same class is repeated for the same group", () => {
     const result = parse([row(), row()]);
     expect(result[0].errors).toEqual([]);
-    expect(result[1].errors[0]).toContain("مكرر");
+    expect(result[1].errors).toEqual([]);
+    expect(result[1].warnings[0]).toContain("مرتين");
   });
 
   it("accepts one shared lecture listed for two groups", () => {

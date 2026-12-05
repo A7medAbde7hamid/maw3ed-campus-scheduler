@@ -1,6 +1,6 @@
 import type { Room, Session } from "./types";
 
-export type ConflictKind = "room" | "maintenance" | "instructor" | "group" | "duplicate";
+export type ConflictKind = "room" | "maintenance" | "instructor" | "group";
 export type Conflict = { kind: ConflictKind; message: string; session?: Session };
 
 // Two sessions overlap when they are on the same day and their time ranges intersect.
@@ -15,12 +15,30 @@ export function sameClass(a: Session, b: Session): boolean {
   return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end;
 }
 
-// A shared lecture is the same class listed for several groups on purpose. The
-// same class listed twice for the same group is a mistake: it doubles the row in
-// the student's week and nothing else catches it, because `sameClass` skips the
-// overlap checks. Only the second case is reported.
+// A shared lecture is the same class listed for several groups on purpose, and
+// the college says groups are not fixed: one doctor may give four lectures a day
+// spread across fifteen sections. So nothing here assumes a fixed group-to-
+// lecture mapping, and a repeated class is never blocked.
+//
+// The same class listed twice for the same group is worth pointing out - it
+// doubles the row in that group's week - but only as a warning the coordinator
+// can accept (owner decision, remediation brief section 6 rule 4).
 export function duplicateOfSameGroup(a: Session, b: Session): boolean {
   return Boolean(a.groupId) && a.groupId === b.groupId && sameClass(a, b);
+}
+
+export type Warning = { kind: "duplicate"; message: string; session: Session };
+
+// Non-blocking notes for a candidate session. Nothing in this list stops a save.
+export function findWarnings(candidate: Session, sessions: Session[]): Warning[] {
+  const warnings: Warning[] = [];
+  for (const session of sessions) {
+    if (session.id === candidate.id) continue;
+    if (timesOverlap(candidate, session) && duplicateOfSameGroup(candidate, session)) {
+      warnings.push({ kind: "duplicate", message: `نفس المحاضرة مسجلة مرتين لنفس المجموعة في ${timeLabel(session)}. راجعها إن كانت غير مقصودة.`, session });
+    }
+  }
+  return warnings;
 }
 
 // Maintenance windows are calendar dates with no time zone of their own, so the
@@ -60,10 +78,6 @@ export function findConflicts(candidate: Session, sessions: Session[], rooms: Ro
   const instructor = normalizeName(candidate.instructor);
   for (const session of sessions) {
     if (session.id === candidate.id) continue;
-    if (timesOverlap(candidate, session) && duplicateOfSameGroup(candidate, session)) {
-      conflicts.push({ kind: "duplicate", message: `الموعد مكرر: نفس المحاضرة مسجلة مرتين لنفس المجموعة في ${timeLabel(session)}.`, session });
-      continue;
-    }
     if (!timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
     if (session.roomId === candidate.roomId) {
       conflicts.push({ kind: "room", message: `المكان محجوز لـ «${session.title}» في ${timeLabel(session)}.`, session });

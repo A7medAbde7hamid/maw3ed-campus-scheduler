@@ -1,4 +1,4 @@
-import { findConflicts } from "./conflicts";
+import { findConflicts, findWarnings } from "./conflicts";
 import { checkSessionTime, describeTimeIssue } from "./schedule-rules";
 import type { ScheduleData, Session } from "./types";
 
@@ -16,7 +16,7 @@ export const CSV_TEMPLATE = "title,course,instructor,departmentId,groupId,roomId
 
 export const SESSION_TYPES: Session["type"][] = ["محاضرة", "سكشن", "معمل"];
 
-export type ImportRow = { line: number; session?: Session; errors: string[] };
+export type ImportRow = { line: number; session?: Session; errors: string[]; warnings: string[] };
 
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = []; let row: string[] = []; let cell = ""; let quoted = false;
@@ -43,6 +43,7 @@ export function parseImportCsv(csv: string, data: ScheduleData, idBase: string):
   rows.slice(1).forEach((row, n) => {
     const get = (key: string) => (row[idx(key)] ?? "").trim();
     const errors: string[] = [];
+    const warnings: string[] = [];
     const dayRaw = get("day").toLowerCase();
     const day = /^\d$/.test(dayRaw) ? Number(dayRaw) : DAY_NAMES[dayRaw] ?? DAY_NAMES[dayRaw.slice(0, 3)];
     const start = Number(get("start"));
@@ -62,9 +63,10 @@ export function parseImportCsv(csv: string, data: ScheduleData, idBase: string):
     if (!errors.length) {
       session = { id: `imp${idBase}${n}`, title: get("title"), course: get("course") || get("title"), instructor: get("instructor") || "غير محدد", departmentId: get("departmentId"), groupId: get("groupId"), roomId: get("roomId"), day: day as number, start, end, type, week: week as 1 | 2 | undefined, status: "draft" };
       const issues = findConflicts(session, [...data.sessions, ...accepted], data.rooms);
-      if (issues.length) { errors.push(issues[0].message); session = undefined; } else accepted.push(session);
+      if (issues.length) { errors.push(issues[0].message); session = undefined; }
+      else { warnings.push(...findWarnings(session, [...data.sessions, ...accepted]).map((item) => item.message)); accepted.push(session); }
     }
-    out.push({ line: n + 2, session, errors });
+    out.push({ line: n + 2, session, errors, warnings });
   });
   return out;
 }

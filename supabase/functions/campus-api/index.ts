@@ -255,6 +255,20 @@ function maintenanceMatch(record: { startDate: string; endDate: string }, weekda
   return false;
 }
 
+// A repeated class for the same group is worth telling the coordinator about,
+// but it never blocks a save: the college says groups are not fixed, and shared
+// lectures are normal (owner decision, remediation brief section 6 rule 4).
+function findWarnings(candidate: Schedule["sessions"][number], sessions: Schedule["sessions"]) {
+  const warnings: string[] = [];
+  for (const session of sessions) {
+    if (session.id === candidate.id) continue;
+    if (timesOverlap(candidate, session) && sameClass(candidate, session) && candidate.groupId && candidate.groupId === session.groupId) {
+      warnings.push(`نفس المحاضرة «${session.title}» مسجلة مرتين لنفس المجموعة في ${session.start}:00–${session.end}:00.`);
+    }
+  }
+  return warnings;
+}
+
 function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule["sessions"], rooms: Schedule["rooms"]) {
   const issues: string[] = [];
   const room = rooms.find((item) => item.id === candidate.roomId);
@@ -265,12 +279,6 @@ function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule[
   for (const session of sessions) {
     if (session.id === candidate.id) continue;
     const when = `${session.start}:00–${session.end}:00`;
-    // Same class, same group, twice: an accidental duplicate. Same class for a
-    // different group is a shared lecture and is left alone.
-    if (timesOverlap(candidate, session) && sameClass(candidate, session) && candidate.groupId && candidate.groupId === session.groupId) {
-      issues.push(`الموعد مكرر: نفس المحاضرة مسجلة مرتين لنفس المجموعة في ${when}.`);
-      continue;
-    }
     if (!timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
     if (session.roomId === candidate.roomId) issues.push(`المكان محجوز لـ «${session.title}» في ${when}.`);
     if (instructor && instructor === normalizeName(session.instructor)) issues.push(`${candidate.instructor} عنده «${session.title}» في نفس الوقت ${when}.`);
@@ -821,6 +829,9 @@ async function handler(request: Request): Promise<Response> {
       if (invalidPublish) return reply({ error: "يجب اعتماد الجدول من رئيس القسم قبل نشره." }, 409);
       next = { ...body, weekAnchor: (current.schedule as any).weekAnchor, published: false } as Schedule;
     }
+    // Repeated classes are reported back to the coordinator, never blocked
+    // (owner decision, remediation brief section 6 rule 4).
+    const warnings = [...new Set(next.sessions.flatMap((session: any) => findWarnings(session, next.sessions.filter((other: any) => other.id !== session.id)).map((item) => item.message)))];
     const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: "schedule-save" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     let auditLogged = true;
@@ -846,7 +857,7 @@ async function handler(request: Request): Promise<Response> {
       console.error("campus-api: change log failed", cause instanceof Error ? cause.message : String(cause));
       auditLogged = false;
     }
-    return reply({ saved: true, storage: "supabase", ...(auditLogged ? {} : { warning: "تم حفظ الجدول، لكن سجل التغييرات لم يُكتب بالكامل. أبلغ مسؤول النظام." }) });
+    return reply({ saved: true, storage: "supabase", ...(warnings.length ? { warnings } : {}), ...(auditLogged ? {} : { warning: "تم حفظ الجدول، لكن سجل التغييرات لم يُكتب بالكامل. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "settings-save") {
