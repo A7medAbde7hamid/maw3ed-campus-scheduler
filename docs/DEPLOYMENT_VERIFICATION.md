@@ -108,3 +108,34 @@ A build identifier now exists so this cannot be ambiguous again: `GET /api/versi
 returns the commit, the deployment id and the environment; the change log screen
 shows the short commit in its header; and the `health` action of the edge function
 returns a `build` marker (`2026-12-05.2` as deployed at 13:33Z, checked live).
+
+## Root cause, 2026-12-05 14:18 local
+
+The stall was found, and it is not a bug in the repository or the Vercel
+integration: the Vercel Hobby plan **build rate limit** was exhausted.
+
+| Fact | Value | How it was checked |
+| --- | --- | --- |
+| Commit status set by Vercel on `main` | `failure` | GitHub commit status API for the head commit |
+| Both projects | `Vercel – maw3ed-campus-scheduler` and `Vercel – maw3ed-portal` | the two status contexts on the same commit |
+| Description | "Deployment rate limited — retry in 24 hours." | the status body, created 11:52:52Z |
+| Target | `vercel.com/...?upgradeToPro=build-rate-limit` | the status target URL |
+
+So the first stall (10:54Z to 11:28Z) and the second one (from 13:39Z) are the
+same cause: today's pushes used up the plan's daily build allowance. The build
+that did succeed, `87c7efd`, is what the site serves now.
+
+What this means:
+
+- No commit will reach production until the limit clears, roughly 24 hours after
+  11:52Z on 2026-12-05 (about 13:52 local on 2026-12-06), unless the project is
+  upgraded to Pro.
+- The way to avoid a repeat is fewer, batched pushes: every push costs a build,
+  and empty "retrigger" commits cost one too. The empty commit `64e1032` spent a
+  build and did not help.
+- `/api/version` will answer once a build lands, and it will show the commit, so
+  a deploy can be confirmed in one request from then on.
+
+Manual step for the college, if the wait is not acceptable: upgrade the Vercel
+project to Pro, or wait for the allowance to reset and then use **Redeploy** on
+the newest commit in the Vercel dashboard.
