@@ -3,29 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, FileUp, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { findConflicts } from "@/lib/conflicts";
-import { checkSessionTime, describeTimeIssue } from "@/lib/schedule-rules";
-import type { ScheduleData, Session } from "@/lib/types";
+import { CSV_TEMPLATE, parseImportCsv } from "@/lib/csv-import";
+import type { ScheduleData } from "@/lib/types";
 import "../../approvals/review.css";
-
-const dayNames: Record<string, number> = { "الأحد": 0, "الاحد": 0, "الإثنين": 1, "الاثنين": 1, "الثلاثاء": 2, "الأربعاء": 3, "الاربعاء": 3, "الخميس": 4, "الجمعة": 5, "السبت": 6, sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
-const TEMPLATE = "title,course,instructor,departmentId,groupId,roomId,day,start,end,type,week\nDatabases,CS 204,Dr. Example,ai,ai-y2-g1,A01,sat,9,11,محاضرة,\n";
-
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = []; let row: string[] = []; let cell = ""; let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quoted) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += c; }
-    else if (c === '"') quoted = true;
-    else if (c === ",") { row.push(cell); cell = ""; }
-    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); cell = ""; if (row.some((x) => x.trim())) rows.push(row); row = []; }
-    else cell += c;
-  }
-  row.push(cell); if (row.some((x) => x.trim())) rows.push(row);
-  return rows;
-}
-
-type Parsed = { line: number; session?: Session; errors: string[] };
 
 export default function ImportPage() {
   const router = useRouter();
@@ -35,37 +15,12 @@ export default function ImportPage() {
   const [csv, setCsv] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // Stable per-visit prefix for generated row ids, so the preview stays pure.
+  const [idBase] = useState(() => Date.now().toString(36));
   useEffect(() => { if (isPending) return; if (!session) router.replace("/login"); else if (user?.campusRole !== "system_admin") router.replace("/"); }, [isPending, router, session, user?.campusRole]);
   useEffect(() => { if (!session || user?.campusRole !== "system_admin") return; fetch("/api/schedule").then((r) => r.json()).then((d) => setData(d as ScheduleData)).catch(() => setMessage("تعذر تحميل الجدول الحالي.")); }, [session, user?.campusRole]);
 
-  const parsed = useMemo<Parsed[]>(() => {
-    if (!data || !csv.trim()) return [];
-    const rows = parseCsv(csv); const head = rows[0].map((h) => h.trim()); const idx = (k: string) => head.indexOf(k);
-    const out: Parsed[] = []; const accepted: Session[] = [];
-    rows.slice(1).forEach((r, n) => {
-      const get = (k: string) => (r[idx(k)] ?? "").trim(); const errors: string[] = [];
-      const dayRaw = get("day").toLowerCase(); const day = /^\d$/.test(dayRaw) ? Number(dayRaw) : dayNames[dayRaw] ?? dayNames[dayRaw.slice(0, 3)];
-      const start = Number(get("start")); const end = Number(get("end")); const week = get("week") ? Number(get("week")) : undefined;
-      const type = (get("type") || "محاضرة") as Session["type"];
-      if (!get("title")) errors.push("اسم المقرر ناقص");
-      if (!data.departments.some((d) => d.id === get("departmentId"))) errors.push("القسم غير معروف");
-      if (!data.groups.some((g) => g.id === get("groupId") && g.departmentId === get("departmentId"))) errors.push("المجموعة غير معروفة لهذا القسم");
-      if (!data.rooms.some((x) => x.id === get("roomId"))) errors.push("القاعة غير معروفة");
-      if (day === undefined || day < 0 || day > 6) errors.push("اليوم غير صالح");
-      const timeIssue = checkSessionTime(start, end);
-      if (timeIssue) errors.push(describeTimeIssue(timeIssue));
-      if (week !== undefined && week !== 1 && week !== 2) errors.push("الأسبوع 1 أو 2 أو فارغ");
-      if (!["محاضرة", "سكشن", "معمل"].includes(type)) errors.push("النوع: محاضرة أو سكشن أو معمل");
-      let s: Session | undefined;
-      if (!errors.length) {
-        s = { id: `imp${Date.now().toString(36)}${n}`, title: get("title"), course: get("course") || get("title"), instructor: get("instructor") || "غير محدد", departmentId: get("departmentId"), groupId: get("groupId"), roomId: get("roomId"), day, start, end, type, week: week as 1 | 2 | undefined, status: "draft" };
-        const issues = findConflicts(s, [...data.sessions, ...accepted], data.rooms);
-        if (issues.length) { errors.push(issues[0].message); s = undefined; } else accepted.push(s);
-      }
-      out.push({ line: n + 2, session: s, errors });
-    });
-    return out;
-  }, [csv, data]);
+  const parsed = useMemo(() => (data ? parseImportCsv(csv, data, idBase) : []), [csv, data, idBase]);
   const valid = parsed.filter((p) => p.session);
 
   async function doImport() {
@@ -87,7 +42,7 @@ export default function ImportPage() {
       <p style={{ fontSize: 12, margin: "0 0 12px" }}>الأعمدة: <bdi dir="ltr">title, course, instructor, departmentId, groupId, roomId, day, start, end, type, week</bdi>. اليوم رقم (0 الأحد إلى 6 السبت) أو اسمه.</p>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <label className="review-return" style={{ display: "inline-flex", gap: 6, alignItems: "center", padding: "9px 12px", borderRadius: 8, cursor: "pointer", fontSize: 12 }}><FileUp size={15} /> اختر ملف CSV<input type="file" accept=".csv,text/csv" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (f) setCsv(await f.text()); }} /></label>
-        <a className="review-return" style={{ padding: "9px 12px", borderRadius: 8, fontSize: 12, textDecoration: "none" }} href={`data:text/csv;charset=utf-8,${encodeURIComponent(TEMPLATE)}`} download="maw3ed-import-template.csv">تحميل نموذج</a>
+        <a className="review-return" style={{ padding: "9px 12px", borderRadius: 8, fontSize: 12, textDecoration: "none" }} href={`data:text/csv;charset=utf-8,${encodeURIComponent(CSV_TEMPLATE)}`} download="maw3ed-import-template.csv">تحميل نموذج</a>
       </div>
       <textarea value={csv} onChange={(e) => setCsv(e.target.value)} dir="ltr" rows={6} placeholder="أو الصق محتوى CSV هنا" style={{ width: "100%", font: "12px monospace", padding: 10, border: "1px solid #e2e8e1", borderRadius: 8 }} />
       {!!parsed.length && <>

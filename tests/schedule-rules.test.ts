@@ -1,0 +1,42 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { SCHEDULE_RULES, checkSessionTime, describeTimeIssue } from "@/lib/schedule-rules";
+
+describe("session window", () => {
+  it("accepts a session inside the window", () => {
+    expect(checkSessionTime(8, 10)).toBeNull();
+    expect(checkSessionTime(20, 22)).toBeNull();
+  });
+  it("rejects a start before the window", () => {
+    expect(checkSessionTime(7, 9)).toBe("start-too-early");
+  });
+  it("rejects an end after the window", () => {
+    expect(checkSessionTime(21, 23)).toBe("end-too-late");
+  });
+  it("rejects an end that is not after the start", () => {
+    expect(checkSessionTime(10, 10)).toBe("end-not-after-start");
+    expect(checkSessionTime(11, 9)).toBe("end-not-after-start");
+  });
+  it("rejects half hours, which the grid cannot place", () => {
+    expect(checkSessionTime(9.5, 11)).toBe("not-integer");
+  });
+  it("explains the limit in Arabic", () => {
+    expect(describeTimeIssue("start-too-early")).toContain(String(SCHEDULE_RULES.minStart));
+    expect(describeTimeIssue("end-too-late")).toContain(String(SCHEDULE_RULES.maxEnd));
+  });
+});
+
+describe("frontend and edge function agree", () => {
+  it("declares the same window in supabase/functions/campus-api/rules.ts", () => {
+    const source = readFileSync("supabase/functions/campus-api/rules.ts", "utf8");
+    const minStart = Number(source.match(/minStart:\s*(\d+)/)?.[1]);
+    const maxEnd = Number(source.match(/maxEnd:\s*(\d+)/)?.[1]);
+    expect({ minStart, maxEnd }).toEqual({ minStart: SCHEDULE_RULES.minStart, maxEnd: SCHEDULE_RULES.maxEnd });
+  });
+
+  it("is the window the edge function actually applies when saving", () => {
+    const source = readFileSync("supabase/functions/campus-api/index.ts", "utf8");
+    expect(source).toContain("session.start < SCHEDULE_RULES.minStart");
+    expect(source).toContain("session.end > SCHEDULE_RULES.maxEnd");
+  });
+});

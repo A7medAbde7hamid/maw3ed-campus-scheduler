@@ -1,6 +1,6 @@
 import type { Room, Session } from "./types";
 
-export type ConflictKind = "room" | "maintenance" | "instructor" | "group";
+export type ConflictKind = "room" | "maintenance" | "instructor" | "group" | "duplicate";
 export type Conflict = { kind: ConflictKind; message: string; session?: Session };
 
 // Two sessions overlap when they are on the same day and their time ranges intersect.
@@ -15,6 +15,28 @@ export function sameClass(a: Session, b: Session): boolean {
   return a.title === b.title && a.instructor === b.instructor && a.roomId === b.roomId && a.day === b.day && a.start === b.start && a.end === b.end;
 }
 
+// A shared lecture is the same class listed for several groups on purpose. The
+// same class listed twice for the same group is a mistake: it doubles the row in
+// the student's week and nothing else catches it, because `sameClass` skips the
+// overlap checks. Only the second case is reported.
+export function duplicateOfSameGroup(a: Session, b: Session): boolean {
+  return Boolean(a.groupId) && a.groupId === b.groupId && sameClass(a, b);
+}
+
+// Maintenance windows are calendar dates with no time zone of their own, so the
+// weekday is always read in UTC, on the client and on the edge function alike.
+// Parsing them as local time made the preview and the save disagree.
+export function maintenanceMatch(record: { startDate: string; endDate: string }, weekday: number): boolean {
+  const start = Date.parse(`${record.startDate}T00:00:00Z`);
+  const end = Date.parse(`${record.endDate}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return false;
+  const span = Math.min(Math.floor((end - start) / 86400000), 366);
+  for (let index = 0; index <= span; index += 1) {
+    if (new Date(start + index * 86400000).getUTCDay() === weekday) return true;
+  }
+  return false;
+}
+
 export function timesOverlap(a: Session, b: Session): boolean {
   return a.day === b.day && weeksOverlap(a, b) && a.start < b.end && a.end > b.start;
 }
@@ -27,12 +49,7 @@ export function findConflicts(candidate: Session, sessions: Session[], rooms: Ro
   const conflicts: Conflict[] = [];
 
   // 1. Room maintenance
-  const plannedMaintenance = room?.maintenance?.find((record) => {
-    for (const date = new Date(`${record.startDate}T00:00:00`); date <= new Date(`${record.endDate}T23:59:59`); date.setDate(date.getDate() + 1)) {
-      if (date.getDay() === candidate.day) return true;
-    }
-    return false;
-  });
+  const plannedMaintenance = room?.maintenance?.find((record) => maintenanceMatch(record, candidate.day));
   if (plannedMaintenance) {
     conflicts.push({ kind: "maintenance", message: `${room?.name} ضمن الصيانة من ${plannedMaintenance.startDate} إلى ${plannedMaintenance.endDate}: ${plannedMaintenance.reason}` });
   } else if (room?.state === "maintenance" && !(room.maintenance?.length)) {
@@ -42,7 +59,12 @@ export function findConflicts(candidate: Session, sessions: Session[], rooms: Ro
   // 2. Overlap with other sessions: same room, same instructor, or same student group
   const instructor = normalizeName(candidate.instructor);
   for (const session of sessions) {
-    if (session.id === candidate.id || !timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
+    if (session.id === candidate.id) continue;
+    if (timesOverlap(candidate, session) && duplicateOfSameGroup(candidate, session)) {
+      conflicts.push({ kind: "duplicate", message: `الموعد مكرر: نفس المحاضرة مسجلة مرتين لنفس المجموعة في ${timeLabel(session)}.`, session });
+      continue;
+    }
+    if (!timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
     if (session.roomId === candidate.roomId) {
       conflicts.push({ kind: "room", message: `المكان محجوز لـ «${session.title}» في ${timeLabel(session)}.`, session });
     }

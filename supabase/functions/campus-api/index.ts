@@ -141,10 +141,15 @@ function normalizeName(value?: string) {
   return (value ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+// Calendar dates only, so the weekday is read in UTC here and on the client
+// (lib/conflicts.ts). The span is capped at a year, the same limit the
+// maintenance form enforces.
 function maintenanceMatch(record: { startDate: string; endDate: string }, weekday: number) {
-  const start = new Date(`${record.startDate}T00:00:00Z`);
-  const end = new Date(`${record.endDate}T00:00:00Z`);
-  for (const day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) if (day.getUTCDay() === weekday) return true;
+  const start = Date.parse(`${record.startDate}T00:00:00Z`);
+  const end = Date.parse(`${record.endDate}T00:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return false;
+  const span = Math.min(Math.floor((end - start) / 86400000), 366);
+  for (let index = 0; index <= span; index += 1) if (new Date(start + index * 86400000).getUTCDay() === weekday) return true;
   return false;
 }
 
@@ -156,8 +161,15 @@ function findIssues(candidate: Schedule["sessions"][number], sessions: Schedule[
   else if (room?.state === "maintenance" && !room.maintenance?.length) issues.push(`${room.name} غير متاحة بسبب الصيانة${room.note ? `: ${room.note}` : "."}`);
   const instructor = normalizeName(candidate.instructor);
   for (const session of sessions) {
-    if (session.id === candidate.id || !timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
+    if (session.id === candidate.id) continue;
     const when = `${session.start}:00–${session.end}:00`;
+    // Same class, same group, twice: an accidental duplicate. Same class for a
+    // different group is a shared lecture and is left alone.
+    if (timesOverlap(candidate, session) && sameClass(candidate, session) && candidate.groupId && candidate.groupId === session.groupId) {
+      issues.push(`الموعد مكرر: نفس المحاضرة مسجلة مرتين لنفس المجموعة في ${when}.`);
+      continue;
+    }
+    if (!timesOverlap(candidate, session) || sameClass(candidate, session)) continue;
     if (session.roomId === candidate.roomId) issues.push(`المكان محجوز لـ «${session.title}» في ${when}.`);
     if (instructor && instructor === normalizeName(session.instructor)) issues.push(`${candidate.instructor} عنده «${session.title}» في نفس الوقت ${when}.`);
     if (candidate.groupId && candidate.groupId === session.groupId) issues.push(`المجموعة عندها «${session.title}» في نفس الوقت ${when}.`);
@@ -718,7 +730,10 @@ async function handler(request: Request): Promise<Response> {
     if (!room) return reply({ error: "القاعة غير موجودة." }, 404);
     const record = { id: crypto.randomUUID(), startDate, endDate, reason, recordedBy: profile.display_name };
     const today = cairoToday();
-    const updatedRoom = { ...room, state: startDate <= today && endDate >= today ? "maintenance" as const : "available" as const, note: reason, maintenance: [...(room.maintenance ?? []), record] };
+    // The room's own note is not touched: the reason lives on the maintenance
+    // record, and overwriting the note used to erase what the room said about
+    // itself the first time a maintenance window was added.
+    const updatedRoom = { ...room, state: startDate <= today && endDate >= today ? "maintenance" as const : "available" as const, maintenance: [...(room.maintenance ?? []), record] };
     const updated = { ...current.schedule, rooms: current.schedule.rooms.map((item) => item.id === roomId ? updatedRoom : item) } as Schedule;
     const saved = await saveSchedule(authUser.id, current.version, updated);
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
