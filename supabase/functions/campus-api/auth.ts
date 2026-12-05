@@ -22,7 +22,7 @@ export async function authenticatedUser(request: Request) {
 }
 
 export function asCampusUser(authUser: User, profile: Profile) {
-  return { id: authUser.id, name: profile.display_name, email: profile.email, campusRole: profile.campus_role, departmentId: profile.department_id ?? undefined, groupId: profile.group_id ?? undefined, active: profile.active };
+  return { id: authUser.id, name: profile.display_name, email: profile.email, campusRole: profile.campus_role, departmentId: profile.department_id ?? undefined, groupId: profile.group_id ?? undefined, scheduleYears: profile.schedule_years ?? undefined, active: profile.active };
 }
 
 export function hasRole(profile: Profile | null, ...roles: Role[]) {
