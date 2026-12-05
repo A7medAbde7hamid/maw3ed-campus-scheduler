@@ -37,3 +37,7 @@
 .bulk-row input{accent-color:#2f6b60}
 .bulk-title{font-weight:600;color:#22312c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bulk-status{font-size:10px;color:#8a909b}
+
+/* Narrow screens: the timetable canvas has an inline min-width sized by its lanes,
+   so it must scroll inside its own column instead of widening the whole page. */
+@media(max-width:900px){.schedule-column{min-width:0;overflow-x:auto}.content-grid,.page-content{min-width:0}}
