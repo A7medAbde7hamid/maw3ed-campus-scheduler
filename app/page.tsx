@@ -9,7 +9,6 @@ import {
   GraduationCap, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench, X,
 } from "lucide-react";
 import { currentWeek, DEFAULT_WEEK_ANCHOR } from "@/lib/week";
-import { demoData } from "@/lib/demo-data";
 import { findConflicts } from "@/lib/conflicts";
 import { buildIcs, downloadIcs } from "@/lib/ics";
 import type { Department, Room, ScheduleData, Session } from "@/lib/types";
@@ -29,7 +28,9 @@ export default function Home() {
   const router = useRouter();
   const { data: authSession, isPending: authPending } = authClient.useSession();
   const [authReady, setAuthReady] = useState(false);
-  const [data, setData] = useState<ScheduleData>(demoData);
+  // Starts empty on purpose: showing a placeholder college timetable before the real one
+// loads is how fake data leaks into screenshots and decisions.
+  const [data, setData] = useState<ScheduleData>({ departments: [], rooms: [], sessions: [], groups: [], published: false, semester: "" });
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -69,7 +70,7 @@ export default function Home() {
     if (!authSession) { router.replace("/login"); return; }
     if (currentUser?.campusRole === "student") { router.replace("/student"); return; }
     if (currentUser?.campusRole === "department_head") { router.replace("/approvals"); return; }
-    if (currentUser?.departmentId) { setDepartment(currentUser.departmentId); setDraft((current) => ({ ...current, departmentId: currentUser.departmentId!, groupId: demoData.groups.find((group) => group.departmentId === currentUser.departmentId)?.id ?? current.groupId })); }
+    if (currentUser?.departmentId) { setDepartment(currentUser.departmentId); setDraft((current) => ({ ...current, departmentId: currentUser.departmentId!, groupId: data.groups.find((group) => group.departmentId === currentUser.departmentId)?.id ?? current.groupId })); }
     setAuthReady(true);
   }, [authPending, authSession, currentUser?.campusRole, currentUser?.departmentId, router]);
 
@@ -78,7 +79,7 @@ export default function Home() {
     setLoadError("");
     fetch("/api/schedule").then(async (r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }).then((remote) => {
       if (remote?.departments && remote?.rooms && remote?.sessions) {
-        setData({ departments: remote.departments, rooms: remote.rooms, sessions: remote.sessions, groups: remote.groups ?? demoData.groups, published: remote.published ?? false, semester: remote.semester ?? demoData.semester, weekAnchor: remote.weekAnchor });
+        setData({ departments: remote.departments, rooms: remote.rooms, sessions: remote.sessions, groups: remote.groups ?? [], published: remote.published ?? false, semester: remote.semester ?? "", weekAnchor: remote.weekAnchor });
         setWeekFilter(currentWeek(remote.weekAnchor));
         setStorage("supabase"); setLoaded(true);
       } else setLoadError("استجابة غير مكتملة من الخادم.");
