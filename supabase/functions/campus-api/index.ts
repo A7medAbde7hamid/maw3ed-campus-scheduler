@@ -368,7 +368,7 @@ async function handler(request: Request): Promise<Response> {
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
     const [{ data: students, error: studentsError }, { data: privates }, { data: registry }] = await Promise.all([
-      admin.from("campus_profiles").select("id,email,display_name,department_id,group_id,created_at").eq("campus_role", "student").order("created_at", { ascending: false }),
+      admin.from("campus_profiles").select("id,email,display_name,department_id,group_id,active,created_at").eq("campus_role", "student").order("created_at", { ascending: false }),
       admin.from("campus_student_private").select("user_id,national_id_enc,student_code"),
       admin.from("campus_student_registry").select("claimed_by,student_code"),
     ]);
@@ -387,7 +387,7 @@ async function handler(request: Request): Promise<Response> {
     return reply((await Promise.all((students ?? []).map(async (row: any) => {
       const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
       const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
-      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, nationalIdMasked: decrypted.get(row.id) ? `**********${decrypted.get(row.id)!.slice(-4)}` : "", studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", department: department?.name ?? row.department_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, registeredAt: row.created_at };
+      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, nationalIdMasked: decrypted.get(row.id) ? `**********${decrypted.get(row.id)!.slice(-4)}` : "", studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", departmentId: row.department_id, department: department?.name ?? row.department_id, groupId: row.group_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, active: row.active !== false, registeredAt: row.created_at };
     }))));
   }
 
@@ -399,6 +399,135 @@ async function handler(request: Request): Promise<Response> {
     await audit(authUser.id, "national-id-reveal", id);
     try { return reply({ nationalId: await decryptId((data as any).national_id_enc) }); }
     catch { return reply({ error: "تعذر فك التشفير. راجع مفتاح التشفير." }, 500); }
+  }
+
+  // Departments and study groups as they stand in the live schedule, for the student page filters and forms.
+  if (action === "students-options") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
+    return reply({
+      departments: current.schedule.departments.map((department: any) => ({ id: department.id, name: department.name })),
+      groups: current.schedule.groups.map((group: any) => ({ id: group.id, departmentId: group.departmentId, year: group.year, section: group.section, bigGroup: group.bigGroup ?? null, label: group.label })),
+    });
+  }
+
+  // What the college roster says about one code, so the admin sees the name and section before creating the account.
+  if (action === "registry-lookup") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
+    const code = typeof body.code === "string" ? body.code.trim() : "";
+    if (!/^\d{7}$/.test(code)) return reply({ found: false, error: "كود الطالب ٧ أرقام." }, 400);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
+    const { data: row } = await admin.from("campus_student_registry").select("student_code,display_name,department_id,group_id,claimed_by,roster_status").eq("student_code", code).maybeSingle();
+    if (!row) return reply({ found: false });
+    const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
+    const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
+    return reply({
+      found: true, claimed: !!row.claimed_by, name: rosterName((row as any).display_name) ?? "",
+      departmentId: row.department_id, department: department?.name ?? row.department_id,
+      groupId: row.group_id, label: group?.label ?? "", year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null,
+      rosterStatus: (row as any).roster_status ?? null,
+    });
+  }
+
+  // Create a student account from a roster code: name, department and section come from the roster row.
+  if (action === "student-create") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = typeof body.password === "string" ? body.password : "";
+    const code = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
+    const typedName = typeof body.name === "string" ? body.name.trim().replace(/\s+/g, " ") : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply({ error: "اكتب بريدًا إلكترونيًا صحيحًا." }, 400);
+    if (password.length < 12 || password.length > 128) return reply({ error: "كلمة المرور ١٢ حرفًا على الأقل." }, 400);
+    if (!/^\d{7}$/.test(code)) return reply({ error: "كود الطالب ٧ أرقام." }, 400);
+    const { data: row } = await admin.from("campus_student_registry").select("student_code,display_name,department_id,group_id,claimed_by").eq("student_code", code).maybeSingle();
+    if (!row) return reply({ error: "هذا الكود غير موجود في كشف الكلية." }, 404);
+    if (row.claimed_by) return reply({ error: "هذا الكود مرتبط بحساب بالفعل." }, 409);
+    const name = rosterName((row as any).display_name) ?? typedName;
+    if (!name) return reply({ error: "اكتب اسم الطالب." }, 400);
+    const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { full_name: name } });
+    if (createError || !created.user) return reply({ error: /already|registered|exists/i.test(createError?.message ?? "") ? "هذا البريد مسجل بالفعل." : "تعذر إنشاء الحساب." }, 400);
+    const userId = created.user.id;
+    const { data: claim } = await admin.from("campus_student_registry").update({ claimed_by: userId, registered_at: new Date().toISOString() }).eq("student_code", code).is("claimed_by", null).select("student_code").maybeSingle();
+    if (!claim) { await admin.auth.admin.deleteUser(userId); return reply({ error: "هذا الكود مرتبط بحساب بالفعل." }, 409); }
+    const { error: profileError } = await admin.from("campus_profiles").insert({ id: userId, email, display_name: name, campus_role: "student", department_id: row.department_id, group_id: row.group_id, active: true });
+    if (profileError) {
+      await admin.from("campus_student_registry").update({ claimed_by: null, registered_at: null }).eq("student_code", code).eq("claimed_by", userId);
+      await admin.auth.admin.deleteUser(userId);
+      return reply({ error: profileError.code === "23505" ? "هذا البريد مسجل بالفعل." : "تعذر حفظ بيانات الطالب." }, 409);
+    }
+    await audit(authUser.id, "student-create", `${code}:${email}`);
+    return reply({ created: true, user: { id: userId, name, email, campusRole: "student", departmentId: row.department_id, groupId: row.group_id, active: true } }, 201);
+  }
+
+  if (action === "student-update") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) return reply({ error: "طلب غير مكتمل." }, 400);
+    const { data: target } = await admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active").eq("id", id).maybeSingle();
+    if (!target || target.campus_role !== "student") return reply({ error: "الطالب غير موجود." }, 404);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
+    const name = typeof body.name === "string" ? body.name.trim().replace(/\s+/g, " ") : target.display_name;
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : target.email;
+    const newCode = typeof body.studentCode === "string" ? body.studentCode.trim() : "";
+    let departmentId = typeof body.departmentId === "string" && body.departmentId ? body.departmentId : target.department_id ?? "";
+    let groupId = typeof body.groupId === "string" && body.groupId ? body.groupId : target.group_id ?? "";
+    if (!name || name.length > 120) return reply({ error: "اكتب اسمًا صحيحًا." }, 400);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return reply({ error: "اكتب بريدًا إلكترونيًا صحيحًا." }, 400);
+    if (newCode && !/^\d{7}$/.test(newCode)) return reply({ error: "كود الطالب ٧ أرقام." }, 400);
+    const { data: currentRow } = await admin.from("campus_student_registry").select("student_code,group_id,department_id").eq("claimed_by", id).maybeSingle();
+    let codeChanged = false;
+    if (newCode && newCode !== (currentRow?.student_code ?? "")) {
+      const { data: nextRow } = await admin.from("campus_student_registry").select("student_code,department_id,group_id,claimed_by").eq("student_code", newCode).maybeSingle();
+      if (!nextRow) return reply({ error: "هذا الكود غير موجود في كشف الكلية." }, 404);
+      if (nextRow.claimed_by && nextRow.claimed_by !== id) return reply({ error: "هذا الكود مرتبط بطالب آخر." }, 409);
+      const { data: claimed } = await admin.from("campus_student_registry").update({ claimed_by: id, registered_at: new Date().toISOString() }).eq("student_code", newCode).is("claimed_by", null).select("student_code").maybeSingle();
+      if (!claimed) return reply({ error: "هذا الكود مرتبط بطالب آخر." }, 409);
+      if (currentRow) await admin.from("campus_student_registry").update({ claimed_by: null, registered_at: null }).eq("student_code", currentRow.student_code).eq("claimed_by", id);
+      await admin.from("campus_student_private").update({ student_code: newCode }).eq("user_id", id);
+      // A new code brings its own roster section: the roster row decides, not the form.
+      departmentId = nextRow.department_id as string; groupId = nextRow.group_id as string;
+      codeChanged = true;
+    }
+    const group = current.schedule.groups.find((item: any) => item.id === groupId) as any;
+    const department = current.schedule.departments.find((item: any) => item.id === departmentId) as any;
+    if (!group || !department || group.departmentId !== departmentId) return reply({ error: "اختر قسمًا ومجموعة متطابقين." }, 400);
+    if (email !== target.email) {
+      const { data: emailTaken } = await admin.from("campus_profiles").select("id").eq("email", email).neq("id", id).maybeSingle();
+      if (emailTaken) return reply({ error: "هذا البريد مستخدم لحساب آخر." }, 409);
+      const { error: authError } = await admin.auth.admin.updateUserById(id, { email, email_confirm: true, user_metadata: { full_name: name } });
+      if (authError) return reply({ error: /already|registered|exists/i.test(authError.message ?? "") ? "هذا البريد مستخدم لحساب آخر." : "تعذر تحديث البريد الإلكتروني." }, 400);
+    } else if (name !== target.display_name) {
+      await admin.auth.admin.updateUserById(id, { user_metadata: { full_name: name } });
+    }
+    const { error: updateError } = await admin.from("campus_profiles").update({ display_name: name, email, department_id: departmentId, group_id: groupId, updated_at: new Date().toISOString() }).eq("id", id);
+    if (updateError) return reply({ error: updateError.code === "23505" ? "هذا البريد مستخدم لحساب آخر." : "تعذر تحديث بيانات الطالب." }, 409);
+    // Keep the roster row in step with the section the admin set, so registration and the admin view never disagree.
+    if (!codeChanged && currentRow && (currentRow.group_id !== groupId || currentRow.department_id !== departmentId)) {
+      await admin.from("campus_student_registry").update({ group_id: groupId, department_id: departmentId }).eq("student_code", currentRow.student_code).eq("claimed_by", id);
+    }
+    await audit(authUser.id, "student-update", `${email}:${name}`);
+    return reply({ updated: true, user: { id, name, email, campusRole: "student", departmentId, groupId, active: target.active } });
+  }
+
+  if (action === "student-delete") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    const confirm = typeof body.confirm === "string" ? body.confirm.trim() : "";
+    if (!id) return reply({ error: "طلب غير مكتمل." }, 400);
+    if (id === authUser.id) return reply({ error: "لا يمكنك حذف حسابك." }, 409);
+    const { data: target } = await admin.from("campus_profiles").select("id,email,display_name,campus_role").eq("id", id).maybeSingle();
+    if (!target || target.campus_role !== "student") return reply({ error: "الطالب غير موجود." }, 404);
+    const { data: row } = await admin.from("campus_student_registry").select("student_code").eq("claimed_by", id).maybeSingle();
+    const expected = row?.student_code ?? target.email;
+    if (confirm !== expected) return reply({ error: "اكتب كود الطالب كما هو لتأكيد الحذف." }, 400);
+    await admin.from("campus_student_registry").update({ claimed_by: null, registered_at: null }).eq("claimed_by", id);
+    const { error: deleteError } = await admin.auth.admin.deleteUser(id);
+    if (deleteError) return reply({ error: "تعذر حذف الحساب. حاول مرة أخرى." }, 400);
+    await audit(authUser.id, "student-delete", `${target.email}:${target.display_name}`);
+    return reply({ deleted: true });
   }
 
   if (action === "maintenance-delete") {

@@ -15,3 +15,48 @@
 .students-empty{text-align:center!important;color:#7a877f;padding:30px!important}
 .print-title{display:none}
 @media print{@page{size:A4 landscape;margin:12mm}.no-print{display:none!important}.students-page{padding:0;background:#fff}.print-title{display:block;font-size:16px;font-weight:700;margin-bottom:10px}.students-wrap{border:0;overflow:visible}.students-table{font-size:10px}.students-table th,.students-table td{border:1px solid #ccc;padding:5px 6px}.students-table th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}tr{break-inside:avoid}}
+
+/* Filters, pager, row actions and dialogs for the student management page. */
+.students-filters{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #e3e9e3;border-radius:14px;padding:12px;margin-bottom:14px}
+.students-filters input{flex:1 1 240px;height:38px;padding:0 12px;border:1px solid #dfe6df;border-radius:9px;font:inherit;font-size:12px}
+.students-filters select{height:38px;padding:0 10px;border:1px solid #dfe6df;border-radius:9px;background:#fff;font:inherit;font-size:12px;color:#23332e}
+.students-filters .link-button{height:38px;padding:0 10px;border:0;background:none;color:#9a5b2c;font:inherit;font-size:12px;cursor:pointer;text-decoration:underline}
+.students-message{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#eef7f0;border:1px solid #cfe5d4;color:#285b50;border-radius:10px;padding:10px 14px;font-size:12px;margin:0 0 12px}
+.students-message.error{background:#fdf1ef;border-color:#f3d3cc;color:#b42318}
+.students-message button{border:0;background:none;font-size:16px;line-height:1;color:inherit;cursor:pointer}
+.students-pager{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:#67736d}
+.pager-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pager-controls select{height:32px;border:1px solid #dfe6df;border-radius:8px;font:inherit;font-size:12px;background:#fff;padding:0 8px}
+.pager-controls button{height:32px;padding:0 10px;border:1px solid #cddbd2;background:#fff;color:#285b50;border-radius:8px;font:inherit;font-size:12px;cursor:pointer}
+.pager-controls button:disabled{opacity:.45;cursor:not-allowed}
+.students-table tr.is-disabled td{background:#fbfbfb;color:#8a958f}
+.students-table td .pill{display:inline-block;border-radius:20px;padding:2px 9px;font-size:11px;font-weight:700}
+.students-table td .pill.on{background:#e8f4ec;color:#067647}
+.students-table td .pill.off{background:#fdeceb;color:#b42318}
+.inline-button{border:0;background:none;color:#285b50;font:inherit;font-size:11px;cursor:pointer;text-decoration:underline;padding:0 2px}
+.row-actions{display:flex;gap:4px;flex-wrap:wrap}
+.row-actions button{display:inline-flex;gap:4px;align-items:center;height:28px;padding:0 8px;border:1px solid #cddbd2;background:#fff;color:#285b50;border-radius:7px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+.row-actions button:hover{background:#f2f7f3}
+.row-actions button.danger{color:#b42318;border-color:#f0cdc7}
+.row-actions button.danger:hover{background:#fdf1ef}
+.modal-backdrop{position:fixed;inset:0;background:rgba(20,34,29,.45);display:flex;align-items:center;justify-content:center;padding:20px;z-index:50}
+.modal-card{background:#fff;border-radius:16px;width:min(100%,520px);max-height:90vh;overflow:auto;box-shadow:0 24px 60px rgba(16,32,26,.28)}
+.modal-card header{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 20px;border-bottom:1px solid #edf1ed}
+.modal-card header h2{margin:0;font-size:16px}
+.modal-card header button{border:0;background:none;cursor:pointer;color:#67736d;padding:4px}
+.modal-form{display:flex;flex-direction:column;gap:6px;padding:18px 20px 20px}
+.modal-form label{font-size:12px;font-weight:700;color:#46594f;margin-top:6px}
+.modal-form label small{font-weight:400;color:#8a958f}
+.modal-form input,.modal-form select{height:38px;padding:0 12px;border:1px solid #dfe6df;border-radius:9px;font:inherit;font-size:12px}
+.modal-form input[readonly]{background:#f5f7f5;color:#67736d}
+.modal-hint{margin:10px 0 0;font-size:11px;color:#8a958f;line-height:1.7}
+.modal-danger{margin:0 0 6px;font-size:12px;line-height:1.9;background:#fdf1ef;border:1px solid #f3d3cc;color:#8f2f22;border-radius:10px;padding:10px 12px}
+.modal-error{margin:6px 0 0;font-size:12px;color:#b42318}
+.lookup{margin:2px 0 0;font-size:12px;border-radius:8px;padding:8px 10px}
+.lookup.ok{background:#eef7f0;color:#285b50}
+.lookup.warn{background:#fff4e8;color:#9a5b2c}
+.modal-actions{display:flex;gap:8px;justify-content:flex-start;margin-top:14px}
+.modal-actions button{height:38px;padding:0 16px;border-radius:9px;border:1px solid #cddbd2;background:#fff;color:#285b50;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.modal-actions button.primary{background:#285b50;color:#fff;border-color:#285b50}
+.modal-actions button.danger{background:#b42318;color:#fff;border-color:#b42318}
+.modal-actions button:disabled{opacity:.55;cursor:not-allowed}
