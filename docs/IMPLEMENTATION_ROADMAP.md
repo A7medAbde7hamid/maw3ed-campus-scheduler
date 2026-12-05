@@ -65,6 +65,18 @@ verified visually).
   college commits the import. Sessions keep their free-text fields until the
   records are linked.
 
+- Session to catalog link: a session may carry optional `lecturerId` / `courseId`.
+  Free text stays authoritative for display, exports and the portal, so unlinked
+  sessions are unchanged. `schedule-save` and archive restore refuse a link whose
+  lecturer or course is no longer in the catalog (`campus-api/catalog-link.ts`).
+  The session form shows the two pickers only when the catalog has records.
+
+- Academic semester archive: `campus_schedule_archive` holds a full snapshot of the
+  schedule document (label, semester, session count, who took it). مسؤول النظام can
+  snapshot, restore or delete from `/admin/archive`. Restore validates the snapshot
+  with the current rules and writes it as a new version through the normal save path,
+  so the state before the restore stays in سجل التعديلات. Rollback: drop the table.
+
 ## Phase 3 — medium-term (1-3 months)
 
 Lecturer, course and building entities with a migration that keeps the free-text
