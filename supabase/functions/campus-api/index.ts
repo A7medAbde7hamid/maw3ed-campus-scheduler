@@ -1,5 +1,6 @@
 import { createClient, type User } from "npm:@supabase/supabase-js@2.118.0";
 import { demoData } from "./demo-data.ts";
+import { SCHEDULE_RULES } from "./rules.ts";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 const publishableKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY")!;
@@ -198,7 +199,7 @@ function validateSchedule(payload: any): string | null {
     const roomExists = payload.rooms.some((room: any) => room.id === session.roomId);
     const departmentExists = payload.departments.some((department: any) => department.id === session.departmentId);
     const group = payload.groups.find((candidate: any) => candidate.id === session.groupId);
-    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isInteger(session.start) || !Number.isInteger(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < 8 || session.end > 22 || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
+    if (!session.title?.trim() || !session.course?.trim() || !roomExists || !departmentExists || !group || group.departmentId !== session.departmentId || !Number.isInteger(session.day) || session.day < 0 || session.day > 6 || ![undefined, 1, 2].includes(session.week) || !Number.isInteger(session.start) || !Number.isInteger(session.end) || String(session.title).length > 200 || String(session.course).length > 200 || String(session.instructor ?? "").length > 200 || session.start < SCHEDULE_RULES.minStart || session.end > SCHEDULE_RULES.maxEnd || session.end <= session.start || !["محاضرة", "سكشن", "معمل"].includes(session.type)) return "تحقق من المادة والقسم والمجموعة والقاعة والوقت.";
   }
   return null;
 }

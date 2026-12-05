@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Check, FileUp, LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { findConflicts } from "@/lib/conflicts";
+import { checkSessionTime, describeTimeIssue } from "@/lib/schedule-rules";
 import type { ScheduleData, Session } from "@/lib/types";
 import "../../approvals/review.css";
 
@@ -51,7 +52,8 @@ export default function ImportPage() {
       if (!data.groups.some((g) => g.id === get("groupId") && g.departmentId === get("departmentId"))) errors.push("المجموعة غير معروفة لهذا القسم");
       if (!data.rooms.some((x) => x.id === get("roomId"))) errors.push("القاعة غير معروفة");
       if (day === undefined || day < 0 || day > 6) errors.push("اليوم غير صالح");
-      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 7 || end > 20 || end <= start) errors.push("الوقت غير صالح");
+      const timeIssue = checkSessionTime(start, end);
+      if (timeIssue) errors.push(describeTimeIssue(timeIssue));
       if (week !== undefined && week !== 1 && week !== 2) errors.push("الأسبوع 1 أو 2 أو فارغ");
       if (!["محاضرة", "سكشن", "معمل"].includes(type)) errors.push("النوع: محاضرة أو سكشن أو معمل");
       let s: Session | undefined;
