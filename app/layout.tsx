@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
-import { Cairo } from "next/font/google";
+import localFont from "next/font/local";
 import PwaClient from "@/components/pwa-client";
 import "./globals.css";
 
-const cairo = Cairo({ subsets: ["arabic", "latin"], weight: ["400", "500", "600", "700"], display: "swap", variable: "--font-cairo" });
+// The Cairo font ships with the app (brief INF-01): the build used to download it
+// from Google, which made the build depend on the network and on Google staying up.
+// One variable file covers Arabic and Latin, weights 200-1000.
+const cairo = localFont({ src: "./fonts/cairo-variable.woff2", weight: "200 1000", display: "swap", variable: "--font-cairo" });
 
 export const metadata: Metadata = {
   title: "مَوعد | كلية حلوان التكنولوجية الدولية",
