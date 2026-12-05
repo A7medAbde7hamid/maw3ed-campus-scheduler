@@ -134,3 +134,8 @@ Newest first. One entry per shipped change, with the commit subject.
 - `docs`: architecture, database schema, canonical permission matrix,
   implementation roadmap, changelog and testing report added; `permissions.md`
   reduced to a pointer.
+
+### 2026-12-05 · two-step verification flag
+
+- Added `campus_profiles.mfa_enrolled boolean not null default false`.
+- Rollback: `alter table campus_profiles drop column if exists mfa_enrolled;`
