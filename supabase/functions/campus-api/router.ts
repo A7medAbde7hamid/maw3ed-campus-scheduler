@@ -8,12 +8,13 @@ import { ONLINE_ROOM_ID, findIssues, findWarnings, maintenanceMatch, readSchedul
 import { applyPublishedProtection } from "./publish-guard.ts";
 import { NOTIFY_AUDIENCE, emailAudience, notificationFor, recipientsOf } from "./notify-rules.ts";
 import { mailBody, mailConfigured, sendMail } from "./mail.ts";
+import { aalOf, needsSecondStep } from "./mfa.ts";
 import { extractCatalog } from "./catalog-import.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
 import { delegatedDepartments } from "./delegation.ts";
 
 // Bump this on every deploy of the function.
-const API_BUILD = "2026-12-05.3";
+const API_BUILD = "2026-12-05.4";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
 import type { Schedule } from "./baseline.ts";
@@ -150,6 +151,24 @@ export async function handler(request: Request): Promise<Response> {
   const auth = await authenticatedUser(request);
   if (!("authUser" in auth)) return reply({ error: auth.error }, auth.status);
   const { authUser, profile } = auth;
+
+  // An administrator who has an authenticator enrolled must pass it on every
+  // privileged call, not only at the sign-in screen. Administrators who have not
+  // enrolled yet are let through so the rollout cannot lock anyone out.
+  if (profile?.active && needsSecondStep(profile.campus_role, Boolean(profile.mfa_enrolled), auth.token)) {
+    return reply({ error: "سجّل التحقق بخطوتين للمتابعة.", mfaRequired: true }, 403);
+  }
+
+  if (action === "mfa-state") {
+    // Only a session that already passed the authenticator may claim enrollment;
+    // turning it off is always allowed so a lost phone is recoverable.
+    const enrolled = body.enrolled === true;
+    if (enrolled && aalOf(auth.token) !== "aal2") return reply({ error: "أكمل التحقق بخطوتين أولًا." }, 409);
+    const { error } = await admin.from("campus_profiles").update({ mfa_enrolled: enrolled }).eq("id", authUser.id);
+    if (error) return reply({ error: "تعذر تحديث حالة التحقق بخطوتين." }, 500);
+    await audit(authUser.id, enrolled ? "mfa-enrolled" : "mfa-removed", profile?.campus_role ?? null);
+    return reply({ enrolled });
+  }
 
   if (action === "bootstrap-admin") {
     if (profile) return reply({ error: "حسابك مُهيأ بالفعل.", user: asCampusUser(authUser, profile) }, 409);

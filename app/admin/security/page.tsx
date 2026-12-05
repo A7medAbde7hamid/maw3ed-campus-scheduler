@@ -44,6 +44,7 @@ export default function SecurityPage() {
     const verified = await supabaseBrowser.auth.mfa.verify({ factorId: enrolling.factorId, challengeId: challenge.data.id, code: code.trim() });
     setBusy(false);
     if (verified.error) { setMessage("الكود غير صحيح. جرّب الكود الظاهر الآن في التطبيق."); return; }
+    await fetch("/api/mfa-state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enrolled: true }) });
     setEnrolling(null); setCode(""); setMessage("تم تفعيل التحقق بخطوتين على حسابك."); await load();
   }
 
@@ -52,6 +53,7 @@ export default function SecurityPage() {
     setBusy(true);
     const { error } = await supabaseBrowser.auth.mfa.unenroll({ factorId: factor.id });
     setBusy(false);
+    if (!error) await fetch("/api/mfa-state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enrolled: false }) });
     setMessage(error ? "تعذر إيقاف العامل." : "أُوقف التحقق بخطوتين.");
     await load();
   }

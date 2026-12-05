@@ -5,10 +5,10 @@ import type { User } from "npm:@supabase/supabase-js@2.118.0";
 import { admin, supabaseUrl, publishableKey } from "./config.ts";
 
 export type Role = "system_admin" | "department_head" | "schedule_coordinator" | "department_officer" | "schedule_creator" | "student";
-export type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean; schedule_years?: number[] | null };
+export type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean; schedule_years?: number[] | null; mfa_enrolled?: boolean };
 
 export async function getProfile(userId: string): Promise<Profile | null> {
-  const { data } = await admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active,schedule_years").eq("id", userId).maybeSingle();
+  const { data } = await admin.from("campus_profiles").select("id,email,display_name,campus_role,department_id,group_id,active,schedule_years,mfa_enrolled").eq("id", userId).maybeSingle();
   return data as Profile | null;
 }
 
@@ -18,7 +18,7 @@ export async function authenticatedUser(request: Request) {
   const identity = createClient(supabaseUrl, publishableKey, { auth: { autoRefreshToken: false, persistSession: false } });
   const { data, error } = await identity.auth.getUser(token);
   if (error || !data.user) return { error: "الجلسة غير صالحة. سجّل الدخول مرة أخرى.", status: 401 as const };
-  return { authUser: data.user, profile: await getProfile(data.user.id), status: 200 as const };
+  return { authUser: data.user, profile: await getProfile(data.user.id), token, status: 200 as const };
 }
 
 export function asCampusUser(authUser: User, profile: Profile) {
