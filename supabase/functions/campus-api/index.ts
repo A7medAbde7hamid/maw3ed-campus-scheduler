@@ -118,6 +118,13 @@ function hasRole(profile: Profile | null, ...roles: Role[]) {
   return !!profile?.active && roles.includes(profile.campus_role);
 }
 
+// Registry rows carry the official name from the college roster; 'طالب' is the placeholder
+// left on rows imported without a name, so those fall back to what the student typed.
+function rosterName(value: unknown) {
+  const name = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  return name && name !== "طالب" ? name.slice(0, 120) : null;
+}
+
 type Slot = { title?: string; instructor?: string; roomId?: string; day: number; week?: number; start: number; end: number };
 function weeksOverlap(a: Slot, b: Slot) {
   return !a.week || !b.week || a.week === b.week;
@@ -249,16 +256,18 @@ async function handler(request: Request): Promise<Response> {
     const genericError = "تعذر إكمال التسجيل. تأكد من بياناتك، وإن كان لديك حساب بالفعل فسجّل الدخول.";
     if (await recentCount(`regfail:${ip}`, 3600) >= 6 || await recentCount("regfail-all", 3600) >= 200) return tooMany();
     // Department and section come from the registry row, never from the form.
-    const { data: registry } = await admin.from("campus_student_registry").select("department_id,group_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
+    const { data: registry } = await admin.from("campus_student_registry").select("department_id,group_id,display_name").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
     if (!registry || !registry.group_id) {
       await admin.from("campus_rate_limit").insert([{ bucket: `regfail:${ip}` }, { bucket: "regfail-all" }]);
       return reply({ error: codeError }, 400);
     }
     const departmentId = registry.department_id as string; const groupId = registry.group_id as string;
+    // The roster name wins over the form: the student is the person the college list names for this code.
+    const officialName = rosterName((registry as any).display_name) ?? fullName;
     const idHash = await hashId(nationalId);
     const { data: dupId } = await admin.from("campus_student_private").select("user_id").eq("national_id_hash", idHash).maybeSingle();
     if (dupId) return reply({ error: genericError }, 400);
-    const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: false, user_metadata: { full_name: fullName } });
+    const { data: created, error: createError } = await admin.auth.admin.createUser({ email, password, email_confirm: false, user_metadata: { full_name: officialName, entered_name: fullName } });
     if (createError || !created.user) return reply({ error: genericError }, 400 );
     const userId = created.user.id;
     const rollback = async () => {
@@ -267,7 +276,7 @@ async function handler(request: Request): Promise<Response> {
     };
     const { data: claim } = await admin.from("campus_student_registry").update({ claimed_by: userId, registered_at: new Date().toISOString() }).eq("student_code", studentCode).is("claimed_by", null).select("student_code").maybeSingle();
     if (!claim) { await admin.auth.admin.deleteUser(userId); return reply({ error: codeError }, 409); }
-    const { error: profileError } = await admin.from("campus_profiles").insert({ id: userId, email, display_name: fullName, campus_role: "student", department_id: departmentId, group_id: groupId, active: true });
+    const { error: profileError } = await admin.from("campus_profiles").insert({ id: userId, email, display_name: officialName, campus_role: "student", department_id: departmentId, group_id: groupId, active: true });
     if (profileError) { await rollback(); return reply({ error: genericError }, 409); }
     const { error: privateError } = await admin.from("campus_student_private").insert({ user_id: userId, national_id_enc: await encryptId(nationalId), national_id_hash: idHash, student_code: studentCode });
     if (privateError) { await rollback(); return reply({ error: genericError }, 409); }
@@ -307,13 +316,13 @@ async function handler(request: Request): Promise<Response> {
     const { data: setup } = await admin.from("campus_setup_state").select("initialized").eq("id", 1).maybeSingle();
     if (!setup?.initialized) return reply({ error: "حسابك محفوظ، لكن مسؤول النظام لم يُكمل الإعداد بعد. لا تُعد التسجيل. بعد تهيئة النظام، سجّل الدخول وأدخل كودك مرة أخرى." }, 503);
     const { data: student } = await admin.from("campus_student_registry")
-      .select("department_id,group_id").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
+      .select("department_id,group_id,display_name").eq("student_code", studentCode).is("claimed_by", null).maybeSingle();
     if (!student) return reply({ error: "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى." }, 400);
     const { data: claim } = await admin.from("campus_student_registry")
       .update({ claimed_by: authUser.id, registered_at: new Date().toISOString() })
       .eq("student_code", studentCode).is("claimed_by", null).select("student_code").maybeSingle();
     if (!claim) return reply({ error: "تعذر تسجيل الكود. تأكد من صحته وأنه لم يُستخدم، ثم حاول مرة أخرى." }, 409);
-    const displayName = String(authUser.user_metadata?.full_name ?? "طالب").trim().slice(0, 120) || "طالب";
+    const displayName = rosterName((student as any).display_name) ?? (String(authUser.user_metadata?.full_name ?? "طالب").trim().slice(0, 120) || "طالب");
     const { data: created, error: profileError } = await admin.from("campus_profiles").insert({
       id: authUser.id,
       email: (authUser.email ?? "").toLowerCase(),
