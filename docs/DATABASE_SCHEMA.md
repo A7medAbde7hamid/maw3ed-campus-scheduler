@@ -53,3 +53,26 @@ by design.
 schema, student code registration, roster defaults, student private data and big
 groups, security hardening, roster names, schedule history, student ID mask,
 schedule roles. Every migration in the folder is additive; none drops data.
+
+## campus_notifications
+
+One row per workflow event delivered to one person. Written only by the
+`campus-api` edge function with the service key; the browser reads and marks
+read its own rows through RLS.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| id | uuid | primary key |
+| recipient_id | uuid | references auth.users, cascade on delete |
+| actor_id | uuid | who performed the step |
+| actor_name | text | display name at the time of the step |
+| kind | text | the transition: submit, department_review, coordinator_review, approve, publish, return |
+| department_id | text | the department the sessions belong to |
+| count | integer | how many sessions the step covered |
+| title / body | text | the sentence shown in the bell |
+| read_at | timestamptz | null until the person opens the bell |
+| created_at | timestamptz | default now() |
+
+Indexes: `(recipient_id, created_at desc)` and a partial index on unread rows.
+Rollback: `drop table if exists public.campus_notifications;` — nothing else
+references it, so dropping it only removes the notification history.

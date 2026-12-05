@@ -6,6 +6,7 @@ import { audit, auditMany, cairoToday, rateLimited, recentCount, tooMany } from 
 import { resolveWindow } from "./rules.ts";
 import { ONLINE_ROOM_ID, findIssues, findWarnings, maintenanceMatch, readSchedule, roomClosedFor, rosterName, saveSchedule, validateSchedule } from "./schedule-model.ts";
 import { applyPublishedProtection } from "./publish-guard.ts";
+import { NOTIFY_AUDIENCE, notificationFor, recipientsOf } from "./notify-rules.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
@@ -196,6 +197,24 @@ export async function handler(request: Request): Promise<Response> {
     const { data: people } = actorIds.length ? await admin.from("campus_profiles").select("id,display_name,campus_role").in("id", actorIds) : { data: [] as any[] };
     const names = new Map((people ?? []).map((person: any) => [person.id, person]));
     return reply((rows ?? []).map((row: any) => ({ id: row.id, at: row.created_at, action: row.action, target: row.target, actor: row.actor ? (names.get(row.actor)?.display_name ?? "حساب محذوف") : "النظام", role: row.actor ? names.get(row.actor)?.campus_role ?? null : null })));
+  }
+
+  if (action === "notifications-list") {
+    const { data: rows, error: rowsError } = await admin.from("campus_notifications")
+      .select("id,kind,title,body,count,department_id,actor_name,read_at,created_at")
+      .eq("recipient_id", authUser.id).order("created_at", { ascending: false }).limit(40);
+    if (rowsError) return reply({ error: "تعذر تحميل الإشعارات." }, 500);
+    const list = (rows ?? []).map((row: any) => ({ id: row.id, kind: row.kind, title: row.title, body: row.body, count: row.count, departmentId: row.department_id, actor: row.actor_name, read: Boolean(row.read_at), at: row.created_at }));
+    return reply({ notifications: list, unread: list.filter((row) => !row.read).length });
+  }
+
+  if (action === "notifications-read") {
+    const ids = Array.isArray(body.ids) ? body.ids.filter((id: unknown) => typeof id === "string").slice(0, 200) : [];
+    let query = admin.from("campus_notifications").update({ read_at: new Date().toISOString() }).eq("recipient_id", authUser.id).is("read_at", null);
+    if (ids.length) query = query.in("id", ids);
+    const { error: readError } = await query;
+    if (readError) return reply({ error: "تعذر تحديث حالة الإشعارات." }, 500);
+    return reply({ read: true });
   }
 
   if (action === "students-list") {
@@ -804,7 +823,27 @@ export async function handler(request: Request): Promise<Response> {
     const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: `schedule-${transition}` });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     const transitionLogged = await audit(authUser.id, `schedule-${transition}`, `${selected.length} مواعيد: ${selected.slice(0, 3).map((item) => item.title).join("، ")}${selected.length > 3 ? "…" : ""}`);
-    return reply({ saved: true, action: transition, status: nextStatus, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
+    // Notifications are best effort: a failed insert never undoes a saved step.
+    let notified = 0;
+    try {
+      const audience = NOTIFY_AUDIENCE[transition as string];
+      if (audience) {
+        const { data: people } = await admin.from("campus_profiles").select("id,campus_role,department_id,active").in("campus_role", audience.roles);
+        const recipients = recipientsOf((people ?? []) as any[], transition as string, selected[0].departmentId, authUser.id);
+        if (recipients.length) {
+          const text = notificationFor(transition as string, selected.length, profile.display_name, typeof note === "string" ? note : undefined);
+          const { error: notifyError } = await admin.from("campus_notifications").insert(recipients.map((recipient) => ({
+            recipient_id: recipient, actor_id: authUser.id, actor_name: profile.display_name,
+            kind: transition, department_id: selected[0].departmentId, count: selected.length, title: text.title, body: text.body,
+          })));
+          if (notifyError) console.error("campus-api: notification insert failed", transition, notifyError.message);
+          else notified = recipients.length;
+        }
+      }
+    } catch (error) {
+      console.error("campus-api: notification step failed", error);
+    }
+    return reply({ saved: true, action: transition, status: nextStatus, notified, ...(transitionLogged ? {} : { warning: "تم تنفيذ الخطوة، لكن سجل التغييرات لم يُكتب. أبلغ مسؤول النظام." }) });
   }
 
   if (action === "maintenance-create") {
