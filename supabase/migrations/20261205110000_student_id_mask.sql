@@ -1,4 +1,4 @@
--- Prepared, NOT applied (brief PERF-01 and PERF-03).
+-- Applied 2026-12-05 (brief PERF-01 and PERF-03), approved by the owner.
 --
 -- 1. A masked national ID that can be shown in a list without decrypting
 --    anything. Today the students list decrypts every stored ID just to display
@@ -17,6 +17,7 @@ create index if not exists campus_rate_limit_created_at_idx
   on public.campus_rate_limit (created_at);
 
 -- Backfill is a separate, deliberate step: it needs the encryption key, which
--- lives only in the edge function's secrets. Run it from a one-off function call
--- (students-export already decrypts with that key) rather than in SQL, then the
--- list reads national_id_last4 and stops decrypting entirely.
+-- lives only in the edge function's secrets. It ran on 2026-12-05 through the
+-- one-off admin action students-mask-backfill (decrypt, keep the last four
+-- digits, write them back, audit the counts). Re-running it only fills rows that
+-- still have no mask. The list now reads national_id_last4 and never decrypts.

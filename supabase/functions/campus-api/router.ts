@@ -201,15 +201,17 @@ export async function handler(request: Request): Promise<Response> {
     if (!hasRole(profile, "system_admin")) return reply({ error: "هذه الصفحة لمسؤول النظام فقط." }, 403);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير متاحة." }, 503);
+    const full = body.full === true;
     const [{ data: students, error: studentsError }, { data: privates }, { data: registry }] = await Promise.all([
       admin.from("campus_profiles").select("id,email,display_name,department_id,group_id,active,created_at").eq("campus_role", "student").order("created_at", { ascending: false }),
-      admin.from("campus_student_private").select("user_id,national_id_enc,student_code"),
+      // The list never touches national_id_enc: it shows the stored last four
+      // digits (PERF-01). Only the audited full export asks for the ciphertext.
+      admin.from("campus_student_private").select(full ? "user_id,national_id_enc,student_code,national_id_last4" : "user_id,student_code,national_id_last4"),
       admin.from("campus_student_registry").select("claimed_by,student_code"),
     ]);
     if (studentsError) return reply({ error: "تعذر تحميل الطلاب." }, 500);
     const priv = new Map((privates ?? []).map((row: any) => [row.user_id, row]));
     const codes = new Map((registry ?? []).filter((row: any) => row.claimed_by).map((row: any) => [row.claimed_by, row.student_code]));
-    const full = body.full === true;
     if (full) await audit(authUser.id, "students-export", `${students?.length ?? 0} rows`);
     // National IDs are never decrypted to build a list. Loading them here meant
     // every plain list request unlocked every ID just to show four digits
@@ -227,7 +229,7 @@ export async function handler(request: Request): Promise<Response> {
     const all = await Promise.all((students ?? []).map(async (row: any) => {
       const group = current.schedule.groups.find((item: any) => item.id === row.group_id) as any;
       const department = current.schedule.departments.find((item: any) => item.id === row.department_id) as any;
-      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, hasNationalId: Boolean(priv.get(row.id)), studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", departmentId: row.department_id, department: department?.name ?? row.department_id, groupId: row.group_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, active: row.active !== false, registeredAt: row.created_at };
+      return { id: row.id, name: row.display_name, email: row.email, nationalId: full ? (decrypted.get(row.id) ?? "") : undefined, hasNationalId: Boolean(priv.get(row.id)), nationalIdLast4: (priv.get(row.id) as any)?.national_id_last4 ?? null, studentCode: priv.get(row.id)?.student_code ?? codes.get(row.id) ?? "", departmentId: row.department_id, department: department?.name ?? row.department_id, groupId: row.group_id, year: group?.year ?? null, section: group?.section ?? null, bigGroup: group?.bigGroup ?? null, active: row.active !== false, registeredAt: row.created_at };
     }));
     // Filtering and paging happen here, not in the browser (brief PERF-01): the
     // screen used to download every student and narrow them client-side.
@@ -241,7 +243,7 @@ export async function handler(request: Request): Promise<Response> {
       if (status === "active" && !row.active) return false;
       if (status === "disabled" && row.active) return false;
       if (q) {
-        const hay = `${row.name} ${row.email} ${row.studentCode} ${row.department} ${row.section ?? ""} ${row.year ?? ""}`.toLowerCase();
+        const hay = `${row.name} ${row.email} ${row.studentCode} ${row.nationalIdLast4 ?? ""} ${row.department} ${row.section ?? ""} ${row.year ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -266,6 +268,35 @@ export async function handler(request: Request): Promise<Response> {
     await audit(authUser.id, "national-id-reveal", id);
     try { return reply({ nationalId: await decryptId((data as any).national_id_enc) }); }
     catch { return reply({ error: "تعذر فك التشفير. راجع مفتاح التشفير." }, 500); }
+  }
+
+  // One-off, admin-only backfill of the masked national ID (brief PERF-01).
+  // The encryption key lives only in this function's secrets, so the mask cannot
+  // be derived in SQL. Runs once; re-running only fills rows that have no mask,
+  // unless body.force is true. Returns counts only - never an ID.
+  if (action === "students-mask-backfill") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "هذه العملية لمسؤول النظام فقط." }, 403);
+    const force = body.force === true;
+    const { data: rows, error: rowsError } = await admin.from("campus_student_private").select("user_id,national_id_enc,national_id_last4");
+    if (rowsError) return reply({ error: "تعذر تحميل الأرقام القومية." }, 500);
+    let updated = 0, skipped = 0, failed = 0;
+    for (const row of rows ?? []) {
+      const current4 = (row as any).national_id_last4 as string | null;
+      if (current4 && !force) { skipped += 1; continue; }
+      const enc = (row as any).national_id_enc as string | null;
+      if (!enc) { skipped += 1; continue; }
+      try {
+        const plain = await decryptId(enc);
+        const digits = String(plain ?? "").replace(/\D/g, "");
+        const last4 = digits.slice(-4);
+        if (last4.length !== 4) { failed += 1; continue; }
+        const { error: updateError } = await admin.from("campus_student_private").update({ national_id_last4: last4 }).eq("user_id", (row as any).user_id);
+        if (updateError) { failed += 1; continue; }
+        updated += 1;
+      } catch { failed += 1; }
+    }
+    await audit(authUser.id, "students-mask-backfill", `updated ${updated}, skipped ${skipped}, failed ${failed}`);
+    return reply({ updated, skipped, failed });
   }
 
   // Departments and study groups as they stand in the live schedule, for the student page filters and forms.
