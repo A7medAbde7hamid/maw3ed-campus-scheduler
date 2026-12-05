@@ -13,7 +13,7 @@ const labels: Record<string, string> = {
   "settings-save": "تغيير بداية الأسبوع الأول", "session-online": "تحويل موعد أونلاين", "session-onsite": "إرجاع موعد لقاعته", "demo-cleanup": "حذف بيانات تجريبية", "account-email-confirm": "تأكيد بريد حساب يدويًا", "account-email-resend": "إعادة إرسال رسالة تأكيد", "maintenance-delete": "حذف فترة صيانة", "students-export": "تصدير بيانات الطلاب", "national-id-reveal": "عرض بيانات طالب",
   "data-fix": "تصحيح بيانات", "data-seed": "بيانات تجريبية",
   "session-published-edit": "تعديل موعد منشور", "room-update": "تعديل بيانات قاعة", "room-create": "إضافة قاعة",
-  "maintenance-create": "إضافة صيانة", "maintenance-delete": "حذف صيانة", "schedule-restore": "رجوع لنسخة سابقة",
+  "maintenance-create": "إضافة صيانة", "schedule-restore": "رجوع لنسخة سابقة",
   "schedule-department_review": "مراجعة القسم", "schedule-coordinator_review": "المراجعة العامة",
   "schedule-import": "استيراد ملف", "students-mask-backfill": "تشفير أرقام الطلاب",
 };
