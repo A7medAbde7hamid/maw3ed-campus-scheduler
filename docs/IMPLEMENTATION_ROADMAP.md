@@ -85,6 +85,10 @@ SMTP and recipient policy; bulk student invitations with an activation
 dashboard; operational reports (room utilisation, lecturer load, approval
 turnaround); advanced import/export; version management UI; student calendar view.
 
+- Student calendar view: the portal has a month grid beside the week list. Dates are
+  placed by the week anchor (odd/even weeks), today is marked, and search filters both
+  views. Verified signed in as the demo student.
+
 ## Phase 4 — long-term
 
 Academic calendar (holidays, closures), administrative MFA rollout, approval
