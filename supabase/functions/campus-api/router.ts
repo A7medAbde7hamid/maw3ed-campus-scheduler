@@ -583,7 +583,9 @@ export async function handler(request: Request): Promise<Response> {
     }
     // Repeated classes are reported back to the coordinator, never blocked
     // (owner decision, remediation brief section 6 rule 4).
-    const warnings = [...new Set(next.sessions.flatMap((session: any) => findWarnings(session, next.sessions.filter((other: any) => other.id !== session.id)).map((item) => item.message)))];
+    // findWarnings returns the warning text itself; mapping .message here used to
+    // produce [undefined], so the coordinator was told "1 warning: undefined".
+    const warnings = [...new Set(next.sessions.flatMap((session: any) => findWarnings(session, next.sessions.filter((other: any) => other.id !== session.id))))];
     const saved = await saveSchedule(authUser.id, current.version, next, { previous: current.schedule, action: "schedule-save" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
     let auditLogged = true;
