@@ -2,12 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import {
-  History, FileUp, Activity, AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpLeft, Bell, BookOpen,
-  CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight,
-  CircleHelp, Clock3, DoorOpen, Download, LayoutDashboard, LogOut, MapPin, Menu,
-  GraduationCap, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench, X,
-} from "lucide-react";
+import { History, FileUp, Activity, AlertTriangle, ArrowDownLeft, ArrowLeft, ArrowUpLeft, Bell, BookOpen, CalendarDays, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, DoorOpen, Download, LayoutDashboard, LogOut, MapPin, Menu, GraduationCap, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Users, Wrench, X, Building2 } from "lucide-react";
 import { currentWeek, DEFAULT_WEEK_ANCHOR } from "@/lib/week";
 import { gridHours, offsetInWindow, heightOf } from "@/lib/grid";
 import { formatTime, timeOptions } from "@/lib/time";
@@ -331,6 +326,7 @@ export default function Home() {
       { id: "catalog", label: "المحاضرون والمقررات", icon: BookOpen, href: "/admin/catalog" },
       { id: "reports", label: "التقارير", icon: Activity, href: "/admin/reports" },
       ...(currentUser?.campusRole === "system_admin" ? [{ id: "archive", label: "أرشيف الفصول", icon: History, href: "/admin/archive" }] : []),
+      ...(currentUser?.campusRole === "system_admin" ? [{ id: "buildings", label: "المباني", icon: Building2, href: "/admin/buildings" }] : []),
     ] : []),
   ];
 

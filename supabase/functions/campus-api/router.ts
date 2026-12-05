@@ -36,6 +36,18 @@ async function catalogIds() {
   };
 }
 
+// Buildings live in their own table, so the college can add one without a
+// deploy. The old fixed list stays as the fallback when the table is empty or
+// unreadable, so a room can always be saved.
+const LEGACY_BUILDINGS = ["A", "G", "D", "F", "C", "Online"];
+async function buildingAllowed(code: string): Promise<boolean> {
+  if (code === "Online") return true;
+  const { data } = await admin.from("campus_buildings").select("code").eq("active", true);
+  const known = (data ?? []).map((row: any) => String(row.code));
+  if (!known.length) return LEGACY_BUILDINGS.includes(code);
+  return known.includes(code);
+}
+
 export async function handler(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
   if (request.method !== "POST") return reply({ error: "طريقة الطلب غير مدعومة." }, 405);
@@ -891,7 +903,7 @@ export async function handler(request: Request): Promise<Response> {
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const building = body.building;
     const capacity = body.capacity;
-    if (!id || !name || !["A", "G", "D", "F", "C", "Online"].includes(building) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل رقم القاعة واسمها ومبنى صحيحًا وسعة منطقية." }, 400);
+    if (!id || !name || !(await buildingAllowed(building)) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل رقم القاعة واسمها ومبنى صحيحًا وسعة منطقية." }, 400);
     const current = await readSchedule();
     if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
     if (current.schedule.rooms.some((room) => room.id.toUpperCase() === id)) return reply({ error: "رقم القاعة مستخدم بالفعل." }, 409);
@@ -914,7 +926,7 @@ export async function handler(request: Request): Promise<Response> {
     const kind = body.kind === undefined ? existing.kind : body.kind;
     let capacity: number | undefined = existing.capacity;
     if (body.capacity !== undefined) capacity = body.capacity === null || body.capacity === "" ? undefined : Number(body.capacity);
-    if (name.length > 80 || !["A", "G", "D", "F", "C", "Online"].includes(building) || (kind !== undefined && !["قاعة", "معمل", "سكشن"].includes(kind)) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل اسمًا ومبنى ونوعًا وسعة منطقية (1 إلى 2000)." }, 400);
+    if (name.length > 80 || !(await buildingAllowed(building)) || (kind !== undefined && !["قاعة", "معمل", "سكشن"].includes(kind)) || (capacity !== undefined && (!Number.isInteger(capacity) || capacity < 1 || capacity > 2000))) return reply({ error: "أدخل اسمًا ومبنى ونوعًا وسعة منطقية (1 إلى 2000)." }, 400);
     const updated = { ...existing, name, building, capacity, ...(kind === undefined ? {} : { kind }) };
     const saved = await saveSchedule(authUser.id, current.version, { ...current.schedule, rooms: current.schedule.rooms.map((room) => room.id.toUpperCase() === id ? updated : room) } as Schedule, { previous: current.schedule, action: "room-update" });
     if (!saved) return reply({ error: "تغير الجدول في جلسة أخرى. حدّث الصفحة ثم أعد المحاولة." }, 409);
@@ -1073,6 +1085,48 @@ export async function handler(request: Request): Promise<Response> {
     const { error: deleteError } = await admin.from("campus_schedule_archive").delete().eq("id", id);
     if (deleteError) return reply({ error: "تعذر حذف النسخة." }, 500);
     await audit(authUser.id, "archive-delete", id);
+    return reply({ deleted: true });
+  }
+
+  if (action === "building-list") {
+    const { data, error: listError } = await admin.from("campus_buildings").select("id,code,name,active,created_at").order("code");
+    if (listError) return reply({ error: "تعذر تحميل المباني." }, 500);
+    const current = await readSchedule();
+    const counts = new Map<string, number>();
+    for (const room of current?.schedule.rooms ?? []) counts.set(room.building, (counts.get(room.building) ?? 0) + 1);
+    return reply((data ?? []).map((row: any) => ({ id: row.id, code: row.code, name: row.name, active: row.active, createdAt: row.created_at, rooms: counts.get(row.code) ?? 0 })));
+  }
+
+  if (action === "building-save") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "إدارة المباني لمسؤول النظام فقط." }, 403);
+    const code = typeof body.code === "string" ? body.code.trim().toUpperCase() : "";
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!/^[A-Z0-9]{1,8}$/.test(code)) return reply({ error: "كود المبنى حرف أو حرفان وأرقام، بحد أقصى ٨ خانات." }, 400);
+    if (!name || name.length > 60) return reply({ error: "اكتب اسم المبنى (٦٠ حرفًا كحد أقصى)." }, 400);
+    if (code === "ONLINE") return reply({ error: "«Online» مكان افتراضي ولا يُسجَّل كمبنى." }, 400);
+    const active = body.active === undefined ? true : Boolean(body.active);
+    const id = typeof body.id === "string" && body.id ? body.id : null;
+    const payload = { code, name, active };
+    const query = id
+      ? admin.from("campus_buildings").update(payload).eq("id", id).select("id,code,name,active").maybeSingle()
+      : admin.from("campus_buildings").insert(payload).select("id,code,name,active").maybeSingle();
+    const { data: row, error: saveError } = await query;
+    if (saveError) return reply({ error: /duplicate|unique/i.test(saveError.message) ? "الكود مستخدم لمبنى آخر." : "تعذر حفظ المبنى." }, 400);
+    await audit(authUser.id, id ? "building-update" : "building-create", `${code} · ${name}`);
+    return reply({ building: { id: row?.id, code: row?.code, name: row?.name, active: row?.active } });
+  }
+
+  if (action === "building-delete") {
+    if (!hasRole(profile, "system_admin")) return reply({ error: "حذف المباني لمسؤول النظام فقط." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    const { data: row } = await admin.from("campus_buildings").select("code").eq("id", id).maybeSingle();
+    if (!row) return reply({ error: "المبنى غير موجود." }, 404);
+    const current = await readSchedule();
+    const used = (current?.schedule.rooms ?? []).filter((room) => room.building === row.code).length;
+    if (used) return reply({ error: `لا يمكن حذف مبنى فيه ${used} قاعة. انقل القاعات أولًا.` }, 409);
+    const { error: deleteError } = await admin.from("campus_buildings").delete().eq("id", id);
+    if (deleteError) return reply({ error: "تعذر حذف المبنى." }, 500);
+    await audit(authUser.id, "building-delete", row.code);
     return reply({ deleted: true });
   }
 
