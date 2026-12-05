@@ -21,6 +21,8 @@ const actionLabel: Record<string, string> = {
   "demo-cleanup": "حذف بيانات تجريبية",
   "account-email-confirm": "تأكيد بريد يدويًا",
   "account-email-resend": "إعادة إرسال تأكيد",
+  "room-update": "تعديل بيانات قاعة",
+  "session-published-edit": "تعديل موعد منشور",
 };
 
 export default function HistoryPage() {
