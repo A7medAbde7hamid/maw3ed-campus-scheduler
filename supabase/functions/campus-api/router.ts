@@ -10,6 +10,9 @@ import { NOTIFY_AUDIENCE, notificationFor, recipientsOf } from "./notify-rules.t
 import { extractCatalog } from "./catalog-import.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
 import { delegatedDepartments } from "./delegation.ts";
+
+// Bump this on every deploy of the function.
+const API_BUILD = "2026-12-05.2";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
 import type { Schedule } from "./baseline.ts";
@@ -76,7 +79,9 @@ export async function handler(request: Request): Promise<Response> {
     // The old version made two requests per call, and monitors poll this.
     const { error } = await admin.from("campus_setup_state").select("id").eq("id", 1).maybeSingle();
     const ok = !error;
-    return reply({ ok, storage: ok ? "supabase" : "unavailable" }, ok ? 200 : 503);
+    // The build marker is bumped on every deploy so a monitor can tell which
+    // function version is live (see docs/PRODUCTION_READINESS.md).
+    return reply({ ok, storage: ok ? "supabase" : "unavailable", build: API_BUILD }, ok ? 200 : 503);
   }
 
   if (action === "registration-options") {
