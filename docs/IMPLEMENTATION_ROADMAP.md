@@ -105,14 +105,26 @@ turnaround); advanced import/export; version management UI; student calendar vie
   Requiring a second factor for admin roles is a policy switch left to the college;
   enrolling alone does not lock anyone out.
 
+- Approval delegation: `campus_delegations` lets a department head name a
+  colleague in the same department to approve for a bounded period (up to 120
+  days). The edge function reads the row on every approve transition, so the
+  authority expires by itself; the delegate gains that one step and nothing else,
+  and the range and the department are both enforced. Every save and cancel is
+  audited. The screen lives in the approvals page for heads and the system admin.
+
 ## Phase 4 — long-term
 
-Academic calendar (holidays, closures), administrative MFA rollout, approval
-delegation, one read-only integration API, multi-college groundwork only if
-approved, and automated schedule generation last, after the data model and
-constraints are complete.
+One read-only integration API, multi-college groundwork only if approved, and
+automated schedule generation last, after the data model and constraints are
+complete.
 
 ## Known gaps
+
+- Delegation: the approve-as-delegate path is covered by the permission matrix and
+  the delegation tests, but no live approval was run through it: all 259 sessions
+  in the current schedule are published, and pushing a synthetic approval through
+  the college's real schedule was not worth the risk. The refusals were exercised
+  live (student, unknown address, past end date, wrong role).
 
 - Narrow screens: the board used to overflow sideways. Two causes, both fixed: the
   timetable canvas (inline min-width by lane count) now scrolls inside
