@@ -112,6 +112,14 @@ delegation, one read-only integration API, multi-college groundwork only if
 approved, and automated schedule generation last, after the data model and
 constraints are complete.
 
+## Known gaps
+
+- The board is not usable on a phone-width screen: rendered at 390px the content
+  overflows and is clipped on the left, and the timetable collapses into a narrow
+  strip. Verified by rendering the live DOM and CSS at 390px offline (the cloud
+  browser cannot produce a true narrow viewport, and the site refuses framing).
+  A responsive pass is still to do.
+
 ## Not in scope (documented refusals)
 
 Native apps, internal chat, AI editing schedules, multi-college expansion before
