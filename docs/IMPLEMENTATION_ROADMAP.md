@@ -94,6 +94,12 @@ turnaround); advanced import/export; version management UI; student calendar vie
   falling back to the old fixed list when it is empty. Deleting a building that still
   holds rooms is refused. This completes the entity line of Phase 3.
 
+## Phase 4 progress
+
+- Academic calendar: `campus_calendar_days` holds holidays, closures and exam
+  periods as dates, with an admin screen that also lists the sessions landing on
+  each of them. Nothing is moved automatically: the coordinator decides.
+
 ## Phase 4 — long-term
 
 Academic calendar (holidays, closures), administrative MFA rollout, approval
