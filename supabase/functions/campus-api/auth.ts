@@ -4,7 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.118.0";
 import type { User } from "npm:@supabase/supabase-js@2.118.0";
 import { admin, supabaseUrl, publishableKey } from "./config.ts";
 
-export type Role = "system_admin" | "department_head" | "schedule_coordinator" | "student";
+export type Role = "system_admin" | "department_head" | "schedule_coordinator" | "department_officer" | "schedule_creator" | "student";
 export type Profile = { id: string; email: string; display_name: string; campus_role: Role; department_id: string | null; group_id: string | null; active: boolean };
 
 export async function getProfile(userId: string): Promise<Profile | null> {

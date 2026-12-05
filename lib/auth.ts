@@ -1,4 +1,4 @@
-export type CampusRole = "system_admin" | "department_head" | "schedule_coordinator" | "student";
+export type CampusRole = "system_admin" | "department_head" | "schedule_coordinator" | "department_officer" | "schedule_creator" | "student";
 
 export type CampusUser = {
   id: string;
