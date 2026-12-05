@@ -83,3 +83,28 @@ Do not record the deploy as verified until all of these hold:
 3. The same route redirects a student to `/login`.
 4. The six routes in the table above still return 200.
 5. The nav item "تفويض الاعتماد" appears in the admin sidebar.
+
+## Resolution, 2026-12-05 13:35 local
+
+The 404 was a deployment problem, not a code problem, and it cleared itself once
+Vercel resumed deploying.
+
+| Fact | Value | How it was checked |
+| --- | --- | --- |
+| Vercel deployment after the stall | `87c7efd`, 11:28:31Z, state `success` | GitHub deployments API + deployment statuses |
+| Commits pushed after that | `9869251` (13:31), `27207dc` (13:33) | `git log`; no deployment record yet at 13:35 |
+| `/admin/delegations` | HTTP 200 | direct request to the production host |
+| The page itself, signed in as system admin | renders the real screen: "تفويض الاعتماد · مسؤول النظام", the add-delegation form, "0 ساري · 0 إجمالًا · اليوم 2026-12-05" | cloud browser, screenshot `cloud-browser-20261205-113427.png` |
+| Other admin routes | `/admin/buildings`, `/admin/calendar`, `/admin/security`, `/admin/archive`, `/admin/reports` all 200 | direct requests |
+
+The route that was missing (`5fad117`) is in the build that deployed at 11:28Z.
+Cause of the stall was never established from outside: the Vercel status page
+showed no incident, the repository has no webhooks, and the GitHub token cannot
+read the Vercel app installation (403, "Resource not accessible by personal
+access token"). What is known is that a fresh push at 13:27 was picked up within
+90 seconds, so the integration itself is intact.
+
+A build identifier now exists so this cannot be ambiguous again: `GET /api/version`
+returns the commit, the deployment id and the environment; the change log screen
+shows the short commit in its header; and the `health` action of the edge function
+returns a `build` marker (`2026-12-05.2` as deployed at 13:33Z, checked live).
