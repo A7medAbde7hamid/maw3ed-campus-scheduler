@@ -1130,6 +1130,41 @@ export async function handler(request: Request): Promise<Response> {
     return reply({ deleted: true });
   }
 
+  if (action === "calendar-list") {
+    const { data, error: listError } = await admin.from("campus_calendar_days").select("id,day,kind,label,note,created_at").order("day");
+    if (listError) return reply({ error: "تعذر تحميل التقويم الأكاديمي." }, 500);
+    return reply((data ?? []).map((row: any) => ({ id: row.id, day: row.day, kind: row.kind, label: row.label, note: row.note, createdAt: row.created_at })));
+  }
+
+  if (action === "calendar-save") {
+    if (!hasRole(profile, "schedule_coordinator")) return reply({ error: "تعديل التقويم الأكاديمي لمسؤول النظام أو منسق الجدول." }, 403);
+    const day = typeof body.day === "string" ? body.day.trim() : "";
+    const kind = typeof body.kind === "string" ? body.kind : "";
+    const label = typeof body.label === "string" ? body.label.trim() : "";
+    const note = typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 300) : null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`))) return reply({ error: "اختر تاريخًا صحيحًا." }, 400);
+    if (!["holiday", "closure", "exam"].includes(kind)) return reply({ error: "اختر نوع اليوم: عطلة أو إغلاق أو امتحانات." }, 400);
+    if (!label || label.length > 80) return reply({ error: "اكتب اسمًا لليوم (٨٠ حرفًا كحد أقصى)." }, 400);
+    const { data: row, error: saveError } = await admin.from("campus_calendar_days")
+      .upsert({ day, kind, label, note, created_by: authUser.id }, { onConflict: "day" })
+      .select("id,day,kind,label,note").maybeSingle();
+    if (saveError) return reply({ error: "تعذر حفظ اليوم." }, 500);
+    await audit(authUser.id, "calendar-save", `${day} · ${label}`);
+    return reply({ day: { id: row?.id, day: row?.day, kind: row?.kind, label: row?.label, note: row?.note } });
+  }
+
+  if (action === "calendar-delete") {
+    if (!hasRole(profile, "schedule_coordinator")) return reply({ error: "حذف أيام التقويم لمسؤول النظام أو منسق الجدول." }, 403);
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) return reply({ error: "حدّد اليوم المطلوب حذفه." }, 400);
+    const { data: row } = await admin.from("campus_calendar_days").select("day,label").eq("id", id).maybeSingle();
+    if (!row) return reply({ error: "اليوم غير موجود." }, 404);
+    const { error: deleteError } = await admin.from("campus_calendar_days").delete().eq("id", id);
+    if (deleteError) return reply({ error: "تعذر حذف اليوم." }, 500);
+    await audit(authUser.id, "calendar-delete", `${row.day} · ${row.label}`);
+    return reply({ deleted: true });
+  }
+
   return reply({ error: "الإجراء غير معروف." }, 404);
 }
 
