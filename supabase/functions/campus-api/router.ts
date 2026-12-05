@@ -7,6 +7,7 @@ import { resolveWindow } from "./rules.ts";
 import { ONLINE_ROOM_ID, findIssues, findWarnings, maintenanceMatch, readSchedule, roomClosedFor, rosterName, saveSchedule, validateSchedule } from "./schedule-model.ts";
 import { applyPublishedProtection } from "./publish-guard.ts";
 import { NOTIFY_AUDIENCE, notificationFor, recipientsOf } from "./notify-rules.ts";
+import { extractCatalog } from "./catalog-import.ts";
 import { TRANSITIONS, canEditSchedule, stageAfter, transitionAllowed } from "./permissions.ts";
 import type { Stage, Transition } from "./permissions.ts";
 import type { Profile, Role } from "./auth.ts";
@@ -989,6 +990,32 @@ export async function handler(request: Request): Promise<Response> {
     if (result.error) return reply({ error: result.error.code === "23505" ? "كود المقرر مستخدم بالفعل." : "تعذر حفظ بيانات المقرر." }, result.error.code === "23505" ? 409 : 500);
     await audit(authUser.id, id ? "course-update" : "course-create", `${code} · ${title}`);
     return reply({ course: { id: result.data?.id, code: result.data?.code, title: result.data?.title, departmentId: result.data?.department_id, credits: result.data?.credits } });
+  }
+
+  if (action === "catalog-import") {
+    if (!hasRole(profile, "system_admin", "schedule_coordinator")) return reply({ error: "استيراد الكتالوج لمسؤول النظام أو مسؤول الجدول." }, 403);
+    const current = await readSchedule();
+    if (!current) return reply({ error: "بيانات الجدول غير موجودة." }, 503);
+    const found = extractCatalog(current.schedule.sessions as any[]);
+    if (body.commit !== true) return reply({ preview: true, lecturers: found.lecturers.length, courses: found.courses.length });
+    const [existingLecturers, existingCourses] = await Promise.all([
+      admin.from("campus_lecturers").select("name"),
+      admin.from("campus_courses").select("code"),
+    ]);
+    const haveLecturer = new Set((existingLecturers.data ?? []).map((row: any) => String(row.name).toLowerCase()));
+    const haveCourse = new Set((existingCourses.data ?? []).map((row: any) => String(row.code).toUpperCase()));
+    const newLecturers = found.lecturers.filter((item) => !haveLecturer.has(item.name.toLowerCase()));
+    const newCourses = found.courses.filter((item) => !haveCourse.has(item.code));
+    if (newLecturers.length) {
+      const { error } = await admin.from("campus_lecturers").insert(newLecturers.map((item) => ({ name: item.name, department_id: item.departmentId })));
+      if (error) return reply({ error: "تعذر إضافة المحاضرين المستوردين." }, 500);
+    }
+    if (newCourses.length) {
+      const { error } = await admin.from("campus_courses").insert(newCourses.map((item) => ({ code: item.code, title: item.title, department_id: item.departmentId })));
+      if (error) return reply({ error: "تعذر إضافة المقررات المستوردة." }, 500);
+    }
+    await audit(authUser.id, "catalog-import", `${newLecturers.length} محاضرًا، ${newCourses.length} مقررًا`);
+    return reply({ imported: true, lecturers: newLecturers.length, courses: newCourses.length });
   }
 
   return reply({ error: "الإجراء غير معروف." }, 404);

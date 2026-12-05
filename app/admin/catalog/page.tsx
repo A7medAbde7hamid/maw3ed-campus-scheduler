@@ -58,6 +58,15 @@ export default function CatalogPage() {
   </section><section className="login-side"><div className="login-card" style={{width:"min(100%,640px)"}}>
     <div className="login-card-heading"><div className="login-symbol"><Users size={19}/></div><span>المحاضرون والمقررات</span></div>
     {status === "error" && <p className="login-message" role="status">تعذر تحميل الكتالوج. أعد المحاولة.</p>}
+    <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:10,flexWrap:"wrap"}}>
+      <button className="button button-secondary" type="button" disabled={busy || status !== "ready"} onClick={async () => {
+        const preview = await fetch("/api/catalog", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "import" }) }).then((response) => response.json()).catch(() => ({}));
+        if (preview?.error) { setMessage(preview.error); return; }
+        if (!window.confirm(`سيُضاف ${preview.lecturers ?? 0} محاضرًا و${preview.courses ?? 0} مقررًا من الجدول الحالي إلى الكتالوج. المتابعة؟`)) return;
+        if (await send({ kind: "import", commit: true })) setMessage("تم استيراد المحاضرين والمقررات من الجدول.");
+      }}><Plus size={15}/> استيراد من الجدول</button>
+      <span style={{fontSize:11,color:"#8a909b"}}>يقرأ الأسماء والأكواد الموجودة في المواعيد ولا يعدّل الجدول.</span>
+    </div>
     <h2>{lecturer.id ? "تعديل محاضر" : "إضافة محاضر"}</h2>
     <form className="login-form" onSubmit={async (event) => { event.preventDefault(); if (await send({ kind: "lecturer", ...lecturer })) setLecturer({ id: "", name: "", departmentId: lecturer.departmentId, email: "" }); }}>
       <label>اسم المحاضر</label><input required value={lecturer.name} onChange={(event) => setLecturer({ ...lecturer, name: event.target.value })} placeholder="د. منى عبد الرحمن"/>

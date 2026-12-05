@@ -5,6 +5,6 @@ import { callCampusApi, callCampusApiWith } from "@/lib/campus-api";
 export async function GET() { return callCampusApi("catalog-list"); }
 export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
-  const action = body?.kind === "course" ? "course-save" : "lecturer-save";
+  const action = body?.kind === "course" ? "course-save" : body?.kind === "import" ? "catalog-import" : "lecturer-save";
   return callCampusApiWith(action, body as Record<string, unknown>);
 }
