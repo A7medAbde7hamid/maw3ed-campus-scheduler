@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_WINDOW, SCHEDULE_RULES, checkSessionTime, describeTimeIssue, resolveWindow } from "@/lib/schedule-rules";
 
@@ -35,7 +35,11 @@ describe("frontend and edge function agree", () => {
   });
 
   it("is the window the edge function actually applies when saving", () => {
-    const source = readFileSync("supabase/functions/campus-api/index.ts", "utf8");
+    // Read every source file of the function, not one fixed path: the guard must
+    // follow the code when it moves between modules (CODE-01 split it out of
+    // index.ts, and this test is what catches it going missing).
+    const dir = "supabase/functions/campus-api";
+    const source = readdirSync(dir).filter((file) => file.endsWith(".ts")).map((file) => readFileSync(`${dir}/${file}`, "utf8")).join("\n");
     expect(source).toContain("const window = resolveWindow(payload)");
     expect(source).toContain("session.start < window.start");
     expect(source).toContain("session.end > window.end");
