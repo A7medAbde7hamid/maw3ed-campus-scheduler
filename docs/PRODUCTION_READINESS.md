@@ -23,7 +23,10 @@ recovery, plus four decisions only the college can make.
 
 ## Actions required before it is "ready" without qualification
 
-1. **Database backups.** `walg_enabled` is true but `pitr_enabled` is false and the
+1. **Database backups.** A free nightly dump workflow is now in the repository
+   (`docs/BACKUP_RESTORE.md`, `.github/workflows/backup.yml`); it needs the
+   `SUPABASE_DB_URL` repository secret. The paid options are costed in that
+   document. `walg_enabled` is true but `pitr_enabled` is false and the
    backups list is empty: there is no restorable daily backup today. This is a paid
    Supabase plan item. Until it is bought, the only recovery path is the schedule
    archive and the changelog. Owner: the college.

@@ -1,0 +1,45 @@
+name: Nightly database backup
+
+# A dump a day, kept for 30 days, so a bad day never costs more than one day of
+# data. It needs one repository secret, SUPABASE_DB_URL: the session-pooler
+# connection string of the project. Without it the job says so and exits clean.
+on:
+  schedule:
+    - cron: "0 0 * * *" # 02:00 in Cairo
+  workflow_dispatch:
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the connection secret
+        id: check
+        run: |
+          if [ -z "${{ secrets.SUPABASE_DB_URL }}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "SUPABASE_DB_URL is not set: no dump taken. See docs/BACKUP_RESTORE.md."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install the Postgres client
+        if: steps.check.outputs.ready == 'true'
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Dump
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          stamp=$(date -u +%Y-%m-%dT%H%M)
+          mkdir -p backup
+          pg_dump --no-owner --no-privileges --format=custom --file "backup/maw3ed-$stamp.dump" "$SUPABASE_DB_URL"
+          # A dump that cannot be listed cannot be restored, so fail here, not on the day it is needed.
+          pg_restore --list "backup/maw3ed-$stamp.dump" > /dev/null
+          ls -lh backup
+      - uses: actions/upload-artifact@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          name: maw3ed-dump-${{ github.run_id }}
+          path: backup/*.dump
+          retention-days: 30
