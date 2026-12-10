@@ -3,6 +3,8 @@ name: Nightly database backup
 # A dump a day, kept for 30 days, so a bad day never costs more than one day of
 # data. It needs one repository secret, SUPABASE_DB_URL: the session-pooler
 # connection string of the project. Without it the job says so and exits clean.
+# The dump runs inside the postgres:17 image because the server is PostgreSQL 17
+# and a client older than the server refuses the job.
 on:
   schedule:
     - cron: "0 0 * * *" # 02:00 in Cairo
@@ -12,7 +14,6 @@ jobs:
   dump:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - name: Check the connection secret
         id: check
         run: |
@@ -22,20 +23,17 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install the Postgres client
-        if: steps.check.outputs.ready == 'true'
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - name: Dump
         if: steps.check.outputs.ready == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           set -euo pipefail
-          stamp=$(date -u +%Y-%m-%dT%H%M)
           mkdir -p backup
-          pg_dump --no-owner --no-privileges --format=custom --file "backup/maw3ed-$stamp.dump" "$SUPABASE_DB_URL"
+          docker run --rm -e SUPABASE_DB_URL -v "$PWD/backup:/backup" postgres:17 \
+            sh -c 'pg_dump --no-owner --no-privileges --format=custom --file "/backup/maw3ed-$(date -u +%Y-%m-%dT%H%M).dump" "$SUPABASE_DB_URL"'
           # A dump that cannot be listed cannot be restored, so fail here, not on the day it is needed.
-          pg_restore --list "backup/maw3ed-$stamp.dump" > /dev/null
+          docker run --rm -v "$PWD/backup:/backup" postgres:17 sh -c 'for f in /backup/*.dump; do pg_restore --list "$f" > /dev/null; done'
           ls -lh backup
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.ready == 'true'

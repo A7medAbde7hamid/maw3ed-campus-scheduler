@@ -1,0 +1,38 @@
+name: Restore drill
+
+# Restores the newest dump into a scratch project and prints the counts that prove
+# it landed. Run by hand, only while DRILL_DB_URL (the scratch project's
+# session-pooler string) is a repository secret; delete that secret afterwards.
+on:
+  workflow_dispatch:
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the newest dump
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api "repos/${{ github.repository }}/actions/workflows/backup.yml/runs?per_page=1" --jq '.workflow_runs[0].id')
+          echo "backup run: $run_id"
+          gh run download "$run_id" -D dump
+          ls -lh dump
+      - name: Restore into the scratch project
+        env:
+          DRILL_DB_URL: ${{ secrets.DRILL_DB_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$DRILL_DB_URL" || { echo "DRILL_DB_URL is not set"; exit 1; }
+          docker run --rm -e DRILL_DB_URL -v "$PWD/dump:/dump" postgres:17 \
+            sh -c 'for f in /dump/*.dump; do pg_restore --no-owner --no-privileges --clean --if-exists --dbname "$DRILL_DB_URL" "$f"; done'
+      - name: Check the restored data
+        env:
+          DRILL_DB_URL: ${{ secrets.DRILL_DB_URL }}
+        run: |
+          set -euo pipefail
+          docker run --rm -e DRILL_DB_URL -v "$PWD/scripts:/scripts" postgres:17 \
+            sh -c 'psql "$DRILL_DB_URL" -At -f /scripts/restore_checks.sql'
