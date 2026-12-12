@@ -35,23 +35,27 @@ jobs:
           echo "backup run: $run_id"
           gh run download "$run_id" -D dump
           find dump -name "*.dump" -exec ls -lh {} \;
-      - name: Stand up the auth pieces the dump expects
+      - name: Stand up the Supabase roles the dump expects
         run: |
           set -euo pipefail
           docker run --rm --network host -e PGPASSWORD=drill postgres:17 psql -h 127.0.0.1 -U postgres -d restore -v ON_ERROR_STOP=1 -c "
-            create schema if not exists auth;
-            create table if not exists auth.users (id uuid primary key, email text);
-            create or replace function auth.uid() returns uuid language sql stable as 'select null::uuid';
-            grant usage on schema auth to public;"
+            do \$\$ begin
+              foreach r in array array['anon','authenticated','service_role','supabase_auth_admin','supabase_storage_admin','authenticator'] loop
+                if not exists (select 1 from pg_roles where rolname = r) then execute format('create role %I nologin', r); end if;
+              end loop;
+            end \$\$;"
       - name: Restore the dump
         run: |
           set -euo pipefail
-          set +e
+          # auth first: every campus table points at auth.users, so the accounts have to
+          # be back before the foreign keys are added.
           docker run --rm --network host -v "$PWD/dump:/dump" postgres:17 \
-            sh -c 'for f in $(find /dump -name "*.dump"); do echo "restoring $f"; pg_restore --no-owner --no-privileges --schema=public --dbname "postgresql://postgres:drill@127.0.0.1:5432/restore" "$f"; done'
-          code=$?
-          set -e
-          echo "pg_restore exit code: $code (the counts below decide whether the restore worked)"
+            sh -c 'for f in $(find /dump -name "*.dump"); do
+                     echo "restoring auth from $f";
+                     pg_restore --no-owner --no-privileges --schema=auth --dbname "postgresql://postgres:drill@127.0.0.1:5432/restore" "$f";
+                     echo "restoring public from $f";
+                     pg_restore --no-owner --no-privileges --schema=public --dbname "postgresql://postgres:drill@127.0.0.1:5432/restore" "$f";
+                   done'
       - name: Check the restored data
         run: |
           set -euo pipefail
