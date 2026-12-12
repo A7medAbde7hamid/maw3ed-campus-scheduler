@@ -4,7 +4,9 @@ name: Nightly database backup
 # data. It needs one repository secret, SUPABASE_DB_URL: the session-pooler
 # connection string of the project. Without it the job says so and exits clean.
 # The dump runs inside the postgres:17 image because the server is PostgreSQL 17
-# and a client older than the server refuses the job.
+# and a client older than the server refuses the job. It covers the public schema
+# (the app) and auth (the accounts); storage objects are files, not rows, and are
+# not in a database dump.
 on:
   schedule:
     - cron: "0 0 * * *" # 02:00 in Cairo
@@ -31,7 +33,7 @@ jobs:
           set -euo pipefail
           mkdir -p backup
           docker run --rm -e SUPABASE_DB_URL -v "$PWD/backup:/backup" postgres:17 \
-            sh -c 'pg_dump --no-owner --no-privileges --format=custom --file "/backup/maw3ed-$(date -u +%Y-%m-%dT%H%M).dump" "$SUPABASE_DB_URL"'
+            sh -c 'pg_dump --no-owner --no-privileges --schema=public --schema=auth --format=custom --file "/backup/maw3ed-$(date -u +%Y-%m-%dT%H%M).dump" "$SUPABASE_DB_URL"'
           # A dump that cannot be listed cannot be restored, so fail here, not on the day it is needed.
           docker run --rm -v "$PWD/backup:/backup" postgres:17 sh -c 'for f in /backup/*.dump; do pg_restore --list "$f" > /dev/null; done'
           ls -lh backup
