@@ -38,12 +38,14 @@ jobs:
       - name: Stand up the Supabase roles the dump expects
         run: |
           set -euo pipefail
+          # A fresh throwaway database, so these cannot already exist.
           docker run --rm --network host -e PGPASSWORD=drill postgres:17 psql -h 127.0.0.1 -U postgres -d restore -v ON_ERROR_STOP=1 -c "
-            do \$\$ begin
-              foreach r in array array['anon','authenticated','service_role','supabase_auth_admin','supabase_storage_admin','authenticator'] loop
-                if not exists (select 1 from pg_roles where rolname = r) then execute format('create role %I nologin', r); end if;
-              end loop;
-            end \$\$;"
+            create role anon nologin;
+            create role authenticated nologin;
+            create role service_role nologin;
+            create role supabase_auth_admin nologin;
+            create role supabase_storage_admin nologin;
+            create role authenticator nologin;"
       - name: Restore the dump
         run: |
           set -euo pipefail
