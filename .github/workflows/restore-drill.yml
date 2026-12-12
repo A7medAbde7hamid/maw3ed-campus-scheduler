@@ -1,14 +1,28 @@
 name: Restore drill
 
-# Restores the newest dump into a scratch project and prints the counts that prove
-# it landed. Run by hand, only while DRILL_DB_URL (the scratch project's
-# session-pooler string) is a repository secret; delete that secret afterwards.
+# Proves the newest dump actually restores. It runs a throwaway PostgreSQL 17 in
+# the runner, stands up the two things the dump expects from Supabase (the auth
+# schema and auth.uid()), restores the public schema into it and prints the counts
+# that have to match. No project, no secret, nothing touched outside the runner.
 on:
   workflow_dispatch:
 
 jobs:
   drill:
     runs-on: ubuntu-latest
+    services:
+      pg:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: drill
+          POSTGRES_DB: restore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 12
+    env:
+      DRILL_URL: postgresql://postgres:drill@127.0.0.1:5432/restore
     steps:
       - uses: actions/checkout@v4
       - name: Find the newest dump
@@ -21,18 +35,25 @@ jobs:
           echo "backup run: $run_id"
           gh run download "$run_id" -D dump
           find dump -name "*.dump" -exec ls -lh {} \;
-      - name: Restore into the scratch project
-        env:
-          DRILL_DB_URL: ${{ secrets.DRILL_DB_URL }}
+      - name: Stand up the auth pieces the dump expects
         run: |
           set -euo pipefail
-          test -n "$DRILL_DB_URL" || { echo "DRILL_DB_URL is not set"; exit 1; }
-          docker run --rm -e DRILL_DB_URL -v "$PWD/dump:/dump" postgres:17 \
-            sh -c 'set -e; for f in $(find /dump -name "*.dump"); do echo "restoring $f"; pg_restore --no-owner --no-privileges --clean --if-exists --schema=public --dbname "$DRILL_DB_URL" "$f"; done'
+          docker run --rm --network host -e PGPASSWORD=drill postgres:17 psql -h 127.0.0.1 -U postgres -d restore -v ON_ERROR_STOP=1 -c "
+            create schema if not exists auth;
+            create table if not exists auth.users (id uuid primary key, email text);
+            create or replace function auth.uid() returns uuid language sql stable as 'select null::uuid';
+            grant usage on schema auth to public;"
+      - name: Restore the dump
+        run: |
+          set -euo pipefail
+          set +e
+          docker run --rm --network host -v "$PWD/dump:/dump" postgres:17 \
+            sh -c 'for f in $(find /dump -name "*.dump"); do echo "restoring $f"; pg_restore --no-owner --no-privileges --schema=public --dbname "postgresql://postgres:drill@127.0.0.1:5432/restore" "$f"; done'
+          code=$?
+          set -e
+          echo "pg_restore exit code: $code (the counts below decide whether the restore worked)"
       - name: Check the restored data
-        env:
-          DRILL_DB_URL: ${{ secrets.DRILL_DB_URL }}
         run: |
           set -euo pipefail
-          docker run --rm -e DRILL_DB_URL -v "$PWD/scripts:/scripts" postgres:17 \
-            sh -c 'psql "$DRILL_DB_URL" -At -f /scripts/restore_checks.sql'
+          docker run --rm --network host -e PGPASSWORD=drill -v "$PWD/scripts:/scripts" postgres:17 \
+            psql -h 127.0.0.1 -U postgres -d restore -At -f /scripts/restore_checks.sql
