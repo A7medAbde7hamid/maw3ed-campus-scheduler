@@ -45,7 +45,8 @@ jobs:
             create role service_role nologin;
             create role supabase_auth_admin nologin;
             create role supabase_storage_admin nologin;
-            create role authenticator nologin;"
+            create role authenticator nologin;
+            create schema if not exists auth;"
       - name: Restore the dump
         run: |
           set -euo pipefail
